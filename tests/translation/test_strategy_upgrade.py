@@ -5787,9 +5787,60 @@ def test_render_phrase_bundle_returns_both_outputs_from_one_model_call(monkeypat
     assert calls[0]["attached"] is True
     assert callable(calls[1]["progress_callback"])
     assert init_kwargs[0]["remote_attempts"] == 2
-    assert init_kwargs[0]["read_timeout_seconds"] == 45.0
+    assert init_kwargs[0]["read_timeout_seconds"] == 300.0
     assert init_kwargs[0]["local_fallback_enabled"] is False
     assert init_kwargs[0]["stream_response"] is False
+
+
+def test_phrase_render_payload_compacts_heavy_root_group_context() -> None:
+    """Phrase LLM payloads should not dump full root-group diagnostics."""
+
+    heavy_text = "x" * 5000
+    candidate = PhraseTokenCandidate(
+        token="MAD",
+        rank=1,
+        analysis_type="compositional",
+        definition="holy",
+        raw_definition="holy",
+        alternates=["sacred", "blessed", "pure", "extra"],
+        confidence=0.8,
+        score=1.0,
+        role_hint="modifier",
+        translation_gloss="holy",
+        definition_trace={
+            "selected_semantic_core": ["sacred", "set apart", "bright", "clean", "lawful", "overflow"],
+            "selected_negative_contrast": ["profane", "common", "dark", "excess"],
+        },
+        morphs=["MAD"],
+        root_group_alignments=[
+            {
+                "root": "MAD",
+                "summary": heavy_text,
+                "packets": [{"raw": heavy_text}],
+            },
+            {"root": "M", "definition": "measure", "details": heavy_text},
+            {"root": "AD", "definition": "excess"},
+        ],
+    )
+    parse = PhraseParseCandidate(
+        rank=1,
+        score=1.0,
+        token_choices=[candidate],
+        translation_skeleton="holy",
+    )
+
+    payload = PhraseTranslationService._phrase_bundle_payload(
+        "mad",
+        parse,
+        parse_candidates=[parse],
+    )
+    choice = payload["token_choices"][0]
+
+    assert "packets" not in choice["root_group_alignments"][0]
+    assert len(choice["root_group_alignments"]) == 2
+    assert len(choice["root_group_alignments"][0]["summary"]) <= 160
+    assert len(choice["semantic_core"]) == 5
+    assert "morph_sources" not in choice
 def test_parse_phrase_bundle_response_allows_poetic_copy_of_technical() -> None:
     """Allow the poetic line to stay close when the sentence is already coherent.
 

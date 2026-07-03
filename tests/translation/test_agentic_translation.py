@@ -297,9 +297,13 @@ class StubPhraseService:
         return {
             "phrase": phrase,
             "evidence": {"direct_clusters": 1, "residual_semantics": 0, "attested_definitions": 1},
+            "rendered_translation": f"{source} technical phrase",
+            "lay_translation": f"{source} whole phrase reading",
+            "lay_confidence": 0.76,
             "chosen_parse": {
                 "rank": 1,
                 "translation_skeleton": f"{source} phrase skeleton",
+                "score": 1.6,
                 "confidence": 0.8,
                 "token_choices": [
                     {
@@ -308,6 +312,13 @@ class StubPhraseService:
                         "translation_gloss": "I",
                         "morphs": ["OL"],
                         "confidence": 0.8,
+                    },
+                    {
+                        "rank": 1,
+                        "token": "SONF",
+                        "translation_gloss": "reign",
+                        "morphs": ["SO", "N", "F"],
+                        "confidence": 0.7,
                     }
                 ],
             },
@@ -564,6 +575,9 @@ def test_agentic_service_supports_phrase_kind_with_stubbed_phrase_service() -> N
 
     assert list(dossier["baseline_by_source"]) == ["debate"]
     assert dossier["hypotheses"][0]["analysis_source"] == "debate"
+    assert dossier["final_recommendation"]["translation"] == "debate whole phrase reading"
+    assert dossier["final_recommendation"]["translation"] != "I"
+    assert dossier["hypotheses"][0]["morphs"] == ["OL", "SO", "N", "F"]
 
 
 def test_agentic_service_passes_blind_flags_to_phrase_baseline() -> None:

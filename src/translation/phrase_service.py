@@ -3460,25 +3460,30 @@ class PhraseTranslationService:
                         candidate.dictionary_rescue_gloss,
                         token=candidate.token,
                     ),
-                    "dictionary_rescue_note": candidate.dictionary_rescue_note,
                     "weak_fallback_gloss": clean_translation_gloss(
                         candidate.weak_fallback_gloss,
                         token=candidate.token,
                     ),
-                    "weak_fallback_note": candidate.weak_fallback_note,
-                    "semantic_core": list(trace.get("selected_semantic_core") or []),
-                    "negative_contrast": list(trace.get("selected_negative_contrast") or []),
-                    "morph_sources": [dict(source) for source in candidate.morph_sources],
+                    "semantic_core": [
+                        str(item)
+                        for item in list(trace.get("selected_semantic_core") or [])[:5]
+                    ],
+                    "negative_contrast": [
+                        str(item)
+                        for item in list(trace.get("selected_negative_contrast") or [])[:4]
+                    ],
+                    "morphs": list(candidate.morphs),
                     "alternates": list(candidate.alternates[:3]),
                     "analysis_type": candidate.analysis_type,
                     "role_hint": candidate.role_hint,
-                    "fnp_profile": dict(candidate.fnp_profile),
                     "fnp_function": candidate.fnp_function,
-                    "fnp_function_hypotheses": list(candidate.fnp_function_hypotheses),
                     "fnp_confidence": candidate.fnp_confidence,
-                    "fnp_warnings": list(candidate.fnp_warnings),
-                    "head_analysis": dict(candidate.head_analysis),
-                    "root_group_alignments": list(candidate.root_group_alignments),
+                    "fnp_warnings": list(candidate.fnp_warnings[:3]),
+                    "root_group_alignments": (
+                        PhraseTranslationService._compact_root_group_alignments(
+                            candidate.root_group_alignments
+                        )
+                    ),
                 }
             )
         return {
@@ -3492,6 +3497,38 @@ class PhraseTranslationService:
             "grammar_warnings": list(chosen_parse.grammar_warnings),
             "score": chosen_parse.score,
         }
+
+    @staticmethod
+    def _compact_root_group_alignments(
+        alignments: Sequence[Mapping[str, object]],
+    ) -> list[dict[str, object]]:
+        """Keep root-group render hints bounded for LLM phrase prompts."""
+
+        compact: list[dict[str, object]] = []
+        for alignment in list(alignments)[:2]:
+            if not isinstance(alignment, Mapping):
+                continue
+            root = str(alignment.get("root") or alignment.get("morph") or "").strip()
+            summary = str(
+                alignment.get("summary")
+                or alignment.get("label")
+                or alignment.get("selected_definition")
+                or alignment.get("definition")
+                or ""
+            ).strip()
+            if len(summary) > 160:
+                summary = summary[:157].rstrip() + "..."
+            row: dict[str, object] = {}
+            if root:
+                row["root"] = root
+            if summary:
+                row["summary"] = summary
+            score = alignment.get("score") or alignment.get("similarity")
+            if isinstance(score, (int, float)):
+                row["score"] = round(float(score), 4)
+            if row:
+                compact.append(row)
+        return compact
 
     @staticmethod
     def _phrase_bundle_payload(

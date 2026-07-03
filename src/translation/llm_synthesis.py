@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from typing import Literal, Protocol
 import json
 import logging
+import os
 import re
 
 from enochian_lm.root_extraction.tools.query_model_tool import QueryModelTool
@@ -43,6 +44,8 @@ DEFAULT_LLM_CONTEXT = (
     "mainstream Christian worldview John Dee would have known. Avoid modern "
     "terms, theology, or concepts."
 )
+
+DEFAULT_PHRASE_RENDER_READ_TIMEOUT_SECONDS = 300.0
 
 
 class TranslationProgressReporter(Protocol):
@@ -566,6 +569,25 @@ def _attach_query_logging(tool: QueryModelTool, context: dict[str, object]) -> N
     if db is None:
         return
     tool.attach_logging(db, context.get("llm_query_run_id"))
+
+
+def _phrase_render_read_timeout_seconds() -> float:
+    """Return the read timeout for phrase-render LLM calls.
+
+    Local LM Studio servers can spend more than 45 seconds just ingesting a
+    large phrase payload. The timeout therefore needs to cover prompt
+    processing plus generation, while still allowing power users to tune it.
+    """
+
+    raw = os.getenv("PHRASE_RENDER_READ_TIMEOUT_SECONDS", "").strip()
+    if raw:
+        try:
+            return max(45.0, float(raw))
+        except ValueError:
+            LOGGER.warning(
+                "Ignoring invalid PHRASE_RENDER_READ_TIMEOUT_SECONDS=%r", raw
+            )
+    return DEFAULT_PHRASE_RENDER_READ_TIMEOUT_SECONDS
 
 
 def _build_prompt(
@@ -1247,7 +1269,7 @@ def render_phrase_bundle(
         use_remote=use_remote,
         progress_style="silent",
         remote_attempts=2,
-        read_timeout_seconds=45.0,
+        read_timeout_seconds=_phrase_render_read_timeout_seconds(),
         local_fallback_enabled=False,
         stream_response=False,
     )

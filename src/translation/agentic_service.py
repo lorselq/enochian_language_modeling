@@ -1442,12 +1442,95 @@ class AgenticTranslationService:
             return [_as_mapping(candidate) for candidate in candidates]
 
         chosen_parse = _as_mapping(baseline.get("chosen_parse"))
-        token_choices = _as_list(chosen_parse.get("token_choices"))
-        if token_choices:
-            return [_as_mapping(choice) for choice in token_choices]
         if chosen_parse:
-            return [chosen_parse]
+            return [self._phrase_candidate_row(baseline, chosen_parse)]
         return []
+
+    def _phrase_candidate_row(
+        self,
+        baseline: Mapping[str, object],
+        chosen_parse: Mapping[str, object],
+    ) -> dict[str, object]:
+        """Normalize a phrase parse as one full-phrase hypothesis.
+
+        Phrase token choices are lexical evidence, not competing translations
+        of the whole phrase. Keeping them under ``meanings`` lets the dossier
+        explain roots without allowing one high-confidence token to replace the
+        phrase-level reading.
+        """
+
+        token_choices = [
+            _as_mapping(choice)
+            for choice in _as_list(chosen_parse.get("token_choices"))
+        ]
+        morphs: list[str] = []
+        meanings: list[dict[str, object]] = []
+        for choice in token_choices:
+            choice_morphs = [
+                str(morph).strip().upper()
+                for morph in _as_list(choice.get("morphs"))
+                if str(morph).strip()
+            ]
+            if not choice_morphs:
+                token = str(choice.get("token") or "").strip().upper()
+                if token:
+                    choice_morphs = [token]
+            for morph in choice_morphs:
+                if morph not in morphs:
+                    morphs.append(morph)
+                meanings.append(
+                    {
+                        "morph": morph,
+                        "definition": _first_string(
+                            choice.get("translation_gloss"),
+                            choice.get("bundle_surface_gloss"),
+                            choice.get("definition"),
+                            choice.get("raw_definition"),
+                        ),
+                        "surface_gloss": _first_string(
+                            choice.get("translation_gloss"),
+                            choice.get("bundle_surface_gloss"),
+                        ),
+                        "raw_definition": choice.get("raw_definition"),
+                        "provenance": choice.get("selected_source")
+                        or choice.get("analysis_type")
+                        or "phrase_token",
+                        "definition_trace": choice.get("definition_trace"),
+                        "token": choice.get("token"),
+                    }
+                )
+
+        confidence = next(
+            (
+                value
+                for value in (
+                    baseline.get("contextual_lay_confidence"),
+                    baseline.get("lay_confidence"),
+                    baseline.get("render_confidence"),
+                    chosen_parse.get("confidence"),
+                )
+                if value is not None
+            ),
+            None,
+        )
+        return {
+            "rank": chosen_parse.get("rank", 1),
+            "analysis_type": "phrase_parse",
+            "morphs": morphs,
+            "meanings": meanings,
+            "confidence": confidence,
+            "score": chosen_parse.get("score"),
+            "synthesized_definition": _first_string(
+                baseline.get("contextual_lay_translation"),
+                baseline.get("lay_translation"),
+                baseline.get("rendered_translation"),
+                chosen_parse.get("translation_skeleton"),
+            ),
+            "translation_skeleton": chosen_parse.get("translation_skeleton"),
+            "decision_trace": {
+                "selection_reason": "Selected phrase-level parse from deterministic phrase translation."
+            },
+        }
 
     def _candidate_translation(self, candidate: Mapping[str, object]) -> str:
         """Pick the most human-readable translation field from a candidate."""
@@ -1488,8 +1571,11 @@ class AgenticTranslationService:
             }
         return {
             "translation": _first_string(
+                baseline.get("contextual_lay_translation"),
+                baseline.get("lay_translation"),
                 baseline.get("rendered_translation"),
                 baseline.get("translation_skeleton"),
+                _as_mapping(baseline.get("chosen_parse")).get("translation_skeleton"),
             ),
             "rank": 1,
             "confidence": baseline.get("render_confidence") or baseline.get("confidence"),
