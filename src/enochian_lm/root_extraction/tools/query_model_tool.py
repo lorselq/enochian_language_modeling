@@ -590,111 +590,111 @@ class QueryModelTool(BaseTool):
                     f"{GRAY}{response_text}{RESET}",
                 )
 
-        # 4) Wait for the first real chunk. Verbose mode shows the playful spinner;
-        # compact/silent modes stay quiet apart from an optional single progress line.
-        elif self.progress_style == "verbose":
-            with self._get_random_spinner() as sp:
-                while True:
-                    try:
-                        chunk = next(completion)
-                    except StopIteration:
-                        break
+        stream_error: Exception | None = None
+        stream_end = object()
 
-                    content = self._extract_chunk_text(chunk)
-                    if not content:
-                        reasoning = self._extract_chunk_reasoning(chunk)
-                        if reasoning:
-                            progress_state["state"] = "streaming reasoning"
-                            progress_state["reasoning_chunk_count"] = (
-                                int(progress_state.get("reasoning_chunk_count") or 0) + 1
-                            )
-                            progress_state["reasoning_char_count"] = (
-                                int(progress_state.get("reasoning_char_count") or 0)
-                                + len(reasoning)
-                            )
-                            self._emit_progress_event(_snapshot())
-                        continue
+        def _next_stream_item():
+            """Return the next chunk while isolating provider iteration errors."""
 
-                    response_text += content
-                    progress_state["state"] = "streaming response"
-                    progress_state["chunk_count"] = int(progress_state.get("chunk_count") or 0) + 1
-                    progress_state["char_count"] = int(progress_state.get("char_count") or 0) + len(content)
-                    self._emit_progress_event(_snapshot())
-                    self._emit(
-                        print_chunks,
-                        stream_callback,
-                        role_name or self.name,
-                        f"{GRAY}{content}{RESET}",
+            nonlocal stream_error
+            try:
+                return next(completion)
+            except StopIteration:
+                return stream_end
+            except Exception as exc:
+                stream_error = exc
+                return stream_end
+
+        def _consume_stream_item(chunk) -> bool:
+            """Record one stream item and report whether it had visible text."""
+
+            nonlocal response_text
+            content = self._extract_chunk_text(chunk)
+            if not content:
+                reasoning = self._extract_chunk_reasoning(chunk)
+                if reasoning:
+                    progress_state["state"] = "streaming reasoning"
+                    progress_state["reasoning_chunk_count"] = (
+                        int(progress_state.get("reasoning_chunk_count") or 0) + 1
                     )
-                    break
-        elif self._stream_response:
+                    progress_state["reasoning_char_count"] = (
+                        int(progress_state.get("reasoning_char_count") or 0)
+                        + len(reasoning)
+                    )
+                    self._emit_progress_event(_snapshot())
+                return False
+
+            response_text += content
+            progress_state["state"] = "streaming response"
+            progress_state["chunk_count"] = (
+                int(progress_state.get("chunk_count") or 0) + 1
+            )
+            progress_state["char_count"] = (
+                int(progress_state.get("char_count") or 0) + len(content)
+            )
+            self._emit_progress_event(_snapshot())
+            self._emit(
+                print_chunks,
+                stream_callback,
+                role_name or self.name,
+                f"{GRAY}{content}{RESET}",
+            )
+            return True
+
+        def _wait_for_first_content() -> None:
             while True:
-                try:
-                    chunk = next(completion)
-                except StopIteration:
-                    # no data at all
-                    break
-                content = self._extract_chunk_text(chunk)
-                if not content:
-                    reasoning = self._extract_chunk_reasoning(chunk)
-                    if reasoning:
-                        progress_state["state"] = "streaming reasoning"
-                        progress_state["reasoning_chunk_count"] = (
-                            int(progress_state.get("reasoning_chunk_count") or 0) + 1
-                        )
-                        progress_state["reasoning_char_count"] = (
-                            int(progress_state.get("reasoning_char_count") or 0)
-                            + len(reasoning)
-                        )
-                        self._emit_progress_event(_snapshot())
-                    continue
-                response_text += content
-                progress_state["state"] = "streaming response"
-                progress_state["chunk_count"] = int(progress_state.get("chunk_count") or 0) + 1
-                progress_state["char_count"] = int(progress_state.get("char_count") or 0) + len(content)
-                self._emit_progress_event(_snapshot())
-                self._emit(
-                    print_chunks,
-                    stream_callback,
-                    role_name or self.name,
-                    f"{GRAY}{content}{RESET}",
-                )
+                chunk = _next_stream_item()
+                if chunk is stream_end or _consume_stream_item(chunk):
+                    return
+
+        # 4) Wait for the first real chunk. Verbose mode shows the playful
+        # spinner; compact/silent modes stay quiet apart from an optional line.
+        if self._stream_response and self.progress_style == "verbose":
+            with self._get_random_spinner():
+                _wait_for_first_content()
+        elif self._stream_response:
+            _wait_for_first_content()
+
+        # 5) Consume the rest of the stream. Iteration errors are handled below;
+        # callback and response-processing errors still propagate unchanged.
+        while self._stream_response and stream_error is None:
+            chunk = _next_stream_item()
+            if chunk is stream_end:
+                break
+            had_content = _consume_stream_item(chunk)
+            if had_content and chunk.choices[0].finish_reason is not None:
                 break
 
-        # 5) Consume the rest of the stream
-        if self._stream_response:
-            for chunk in completion:
-                content = self._extract_chunk_text(chunk)
-                if not content:
-                    reasoning = self._extract_chunk_reasoning(chunk)
-                    if reasoning:
-                        progress_state["state"] = "streaming reasoning"
-                        progress_state["reasoning_chunk_count"] = (
-                            int(progress_state.get("reasoning_chunk_count") or 0) + 1
-                        )
-                        progress_state["reasoning_char_count"] = (
-                            int(progress_state.get("reasoning_char_count") or 0)
-                            + len(reasoning)
-                        )
-                        self._emit_progress_event(_snapshot())
-                    continue
-                response_text += content
-                progress_state["state"] = "streaming response"
-                progress_state["chunk_count"] = int(progress_state.get("chunk_count") or 0) + 1
-                progress_state["char_count"] = int(progress_state.get("char_count") or 0) + len(content)
-                self._emit(
-                    print_chunks,
-                    stream_callback,
-                    role_name or self.name,
-                    f"{GRAY}{content}{RESET}",
+        if stream_error is not None:
+            # OpenAI-compatible servers can accept a streaming request and then
+            # report an SSE error after emitting some text. LM Studio does this
+            # intermittently when a model response violates its content parser.
+            # Never let that partial response reach the JSON parser or database.
+            interrupted_state = _snapshot()
+            interrupted_state["state"] = "stream interrupted"
+            interrupted_state["warning"] = (
+                f"{type(stream_error).__name__}: {stream_error}"
+            )
+            interrupted_state["partial_char_count"] = len(response_text)
+            self._emit_progress_event(interrupted_state)
+            logger.warning(
+                "Streaming response failed after %d characters; retrying once "
+                "without streaming: %s",
+                len(response_text),
+                stream_error,
+            )
+            if self.progress_style == "verbose":
+                print(
+                    f"\n{YELLOW}⚠️ The model stream was interrupted. Retrying "
+                    f"this prompt once without streaming; the partial response "
+                    f"will be discarded.{RESET}\n"
                 )
-                if chunk.choices[0].finish_reason is not None:
-                    break
 
-        # 6) Final fallback if nothing arrived
-        if self._stream_response and not response_text:
+        # 6) Retry an interrupted or content-free stream once without streaming.
+        if self._stream_response and (stream_error is not None or not response_text):
             # Some providers may stream only reasoning metadata, while final text
-            # remains available in a non-stream completion response.
+            # remains available in a non-stream completion response. A fresh
+            # non-stream request also recovers intermittent mid-stream SSE errors.
             try:
                 progress_state["state"] = "waiting for non-stream fallback"
                 self._emit_progress_event(_snapshot())
@@ -707,9 +707,31 @@ class QueryModelTool(BaseTool):
                     temperature=0.2,
                     stream=False,
                 )
-                response_text = (non_stream.choices[0].message.content or "").strip()
+                fallback_text = (
+                    non_stream.choices[0].message.content or ""
+                ).strip()
+                if not fallback_text and stream_error is not None:
+                    raise RuntimeError("Non-stream fallback returned no content")
+                response_text = fallback_text
+                if response_text:
+                    progress_state["state"] = "recovered with non-stream response"
+                    progress_state["chunk_count"] = 1
+                    progress_state["char_count"] = len(response_text)
+                    self._emit_progress_event(_snapshot())
+                    if stream_error is not None:
+                        self._emit(
+                            print_chunks,
+                            stream_callback,
+                            role_name or self.name,
+                            f"{GRAY}{response_text}{RESET}",
+                        )
             except Exception as exc:
-                if int(progress_state.get("reasoning_chunk_count") or 0) > 0:
+                if stream_error is not None:
+                    logger.warning(
+                        "Non-stream fallback failed after interrupted stream: %s",
+                        exc,
+                    )
+                elif int(progress_state.get("reasoning_chunk_count") or 0) > 0:
                     logger.warning(
                         "Non-stream fallback failed after reasoning-only stream: %s",
                         exc,
@@ -720,6 +742,9 @@ class QueryModelTool(BaseTool):
                 failure_state["state"] = "non-stream fallback failed"
                 failure_state["warning"] = f"{type(exc).__name__}: {exc}"
                 self._emit_progress_event(failure_state)
+                if stream_error is not None:
+                    self._stop_heartbeat()
+                    raise stream_error from exc
 
         if not response_text:
             response_text = "[ERROR] No content returned from remote/local model."

@@ -184,6 +184,141 @@ def test_query_model_tool_compact_stream_keeps_first_chunk(monkeypatch) -> None:
     )
 
 
+def test_query_model_tool_recovers_from_midstream_provider_error(monkeypatch) -> None:
+    """Discard a partial stream and retry the prompt once without streaming."""
+
+    calls: list[dict[str, object]] = []
+    events: list[dict[str, object]] = []
+
+    class _InterruptedStream:
+        def __init__(self) -> None:
+            self._step = 0
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            self._step += 1
+            if self._step == 1:
+                return SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(content='{"answer":'),
+                            finish_reason=None,
+                        )
+                    ]
+                )
+            raise RuntimeError(
+                "The model produced output that does not match the expected "
+                "Content-only format"
+            )
+
+    class _FakeCompletions:
+        def create(self, **kwargs):
+            calls.append(dict(kwargs))
+            if kwargs.get("stream") is True:
+                return _InterruptedStream()
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content='{"answer":"recovered"}')
+                    )
+                ]
+            )
+
+    class _FakeOpenAI:
+        def __init__(self, *args, **kwargs) -> None:
+            self.chat = SimpleNamespace(completions=_FakeCompletions())
+
+    query_model_tool_module = _load_query_model_tool_module()
+    monkeypatch.setattr(query_model_tool_module, "OpenAI", _FakeOpenAI)
+    monkeypatch.setenv("LOCAL_OPENAI_API_BASE", "http://localhost:1234")
+    monkeypatch.setenv("LOCAL_OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LOCAL_MODEL_NAME", "test-model")
+
+    tool = query_model_tool_module.QueryModelTool(
+        system_prompt="Return JSON only.",
+        use_remote=False,
+        progress_style="silent",
+        stream_response=True,
+    )
+
+    response = tool._run(
+        prompt="Say ok.",
+        progress_callback=lambda event: events.append(dict(event)),
+    )
+
+    assert response["response_text"] == '{"answer":"recovered"}'
+    assert [call["stream"] for call in calls] == [True, False]
+    assert any(
+        event.get("state") == "stream interrupted"
+        and event.get("partial_char_count") == 10
+        for event in events
+    )
+    assert any(
+        event.get("state") == "recovered with non-stream response"
+        and event.get("char_count") == 22
+        for event in events
+    )
+
+
+def test_query_model_tool_reraises_stream_error_when_recovery_fails(
+    monkeypatch,
+) -> None:
+    """Do not return or persist a truncated response after failed recovery."""
+
+    calls: list[dict[str, object]] = []
+
+    class _InterruptedStream:
+        def __init__(self) -> None:
+            self._step = 0
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            self._step += 1
+            if self._step == 1:
+                return SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(content='{"truncated":'),
+                            finish_reason=None,
+                        )
+                    ]
+                )
+            raise RuntimeError("stream parser rejected model output")
+
+    class _FakeCompletions:
+        def create(self, **kwargs):
+            calls.append(dict(kwargs))
+            if kwargs.get("stream") is True:
+                return _InterruptedStream()
+            raise RuntimeError("non-stream recovery also failed")
+
+    class _FakeOpenAI:
+        def __init__(self, *args, **kwargs) -> None:
+            self.chat = SimpleNamespace(completions=_FakeCompletions())
+
+    query_model_tool_module = _load_query_model_tool_module()
+    monkeypatch.setattr(query_model_tool_module, "OpenAI", _FakeOpenAI)
+    monkeypatch.setenv("LOCAL_OPENAI_API_BASE", "http://localhost:1234")
+    monkeypatch.setenv("LOCAL_OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LOCAL_MODEL_NAME", "test-model")
+
+    tool = query_model_tool_module.QueryModelTool(
+        system_prompt="Return JSON only.",
+        use_remote=False,
+        progress_style="silent",
+        stream_response=True,
+    )
+
+    with pytest.raises(RuntimeError, match="stream parser rejected model output"):
+        tool._run(prompt="Say ok.")
+
+    assert [call["stream"] for call in calls] == [True, False]
+
+
 def test_query_model_tool_non_stream_returns_full_response(monkeypatch) -> None:
     """Allow remote phrase rendering to skip first-token waits with one call.
 
