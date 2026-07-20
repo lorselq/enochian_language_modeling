@@ -305,6 +305,7 @@ def test_query_model_tool_reraises_stream_error_when_recovery_fails(
     monkeypatch.setenv("LOCAL_OPENAI_API_BASE", "http://localhost:1234")
     monkeypatch.setenv("LOCAL_OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("LOCAL_MODEL_NAME", "test-model")
+    monkeypatch.setenv("ROOT_LLM_STREAM_RECOVERY_ATTEMPTS", "3")
 
     tool = query_model_tool_module.QueryModelTool(
         system_prompt="Return JSON only.",
@@ -316,7 +317,63 @@ def test_query_model_tool_reraises_stream_error_when_recovery_fails(
     with pytest.raises(RuntimeError, match="stream parser rejected model output"):
         tool._run(prompt="Say ok.")
 
-    assert [call["stream"] for call in calls] == [True, False]
+    assert [call["stream"] for call in calls] == [True, False, False, False]
+
+
+def test_query_model_tool_local_recovery_can_succeed_on_third_attempt(
+    monkeypatch,
+) -> None:
+    """Keep a long local extraction alive across repeated LM Studio failures."""
+
+    calls: list[dict[str, object]] = []
+    non_stream_attempts = 0
+
+    class _InterruptedStream:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise RuntimeError("Content-only format")
+
+    class _FakeCompletions:
+        def create(self, **kwargs):
+            nonlocal non_stream_attempts
+            calls.append(dict(kwargs))
+            if kwargs.get("stream") is True:
+                return _InterruptedStream()
+            non_stream_attempts += 1
+            if non_stream_attempts < 3:
+                raise RuntimeError("LM Studio parser rejected retry")
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content='{"answer":"third try"}')
+                    )
+                ]
+            )
+
+    class _FakeOpenAI:
+        def __init__(self, *args, **kwargs) -> None:
+            self.chat = SimpleNamespace(completions=_FakeCompletions())
+
+    query_model_tool_module = _load_query_model_tool_module()
+    monkeypatch.setattr(query_model_tool_module, "OpenAI", _FakeOpenAI)
+    monkeypatch.setenv("LOCAL_OPENAI_API_BASE", "http://localhost:1234")
+    monkeypatch.setenv("LOCAL_OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LOCAL_MODEL_NAME", "test-model")
+    monkeypatch.setenv("ROOT_LLM_STREAM_RECOVERY_ATTEMPTS", "3")
+
+    tool = query_model_tool_module.QueryModelTool(
+        system_prompt="Return JSON only.",
+        use_remote=False,
+        progress_style="silent",
+        stream_response=True,
+    )
+
+    response = tool._run(prompt="Say ok.")
+
+    assert response["response_text"] == '{"answer":"third try"}'
+    assert [call["stream"] for call in calls] == [True, False, False, False]
 
 
 def test_query_model_tool_non_stream_returns_full_response(monkeypatch) -> None:

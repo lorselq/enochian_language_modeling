@@ -38,6 +38,10 @@ from enochian_lm.root_extraction.utils.preanalysis import (
     load_trusted_ngrams,
 )
 from enochian_lm.root_extraction.utils.sql_preview import connect_preview_db
+from enochian_lm.root_extraction.utils.cluster_checkpoints import (
+    cluster_signature,
+    load_completed_cluster_checkpoints,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -282,7 +286,31 @@ class RootExtractionCrew:
         if "queue_cycle" not in cols:
             cursor.execute("ALTER TABLE runs ADD COLUMN queue_cycle INTEGER DEFAULT 0")
 
+        cursor.execute("PRAGMA table_info(clusters)")
+        cluster_cols = {row[1] for row in cursor.fetchall()}
+        if "cluster_signature" not in cluster_cols:
+            cursor.execute("ALTER TABLE clusters ADD COLUMN cluster_signature TEXT")
+
         self.new_definitions_db.commit()
+
+    def _load_completed_cluster_checkpoints(
+        self,
+        root: str,
+        *,
+        queue_cycle: int,
+    ) -> dict[str, dict[str, object]]:
+        """Load exact completed-cluster fingerprints for one queue cycle.
+
+        New rows persist ``cluster_signature`` directly. Older rows are still
+        useful checkpoints: their signature is reconstructed from durable
+        ``raw_defs`` evidence, allowing an interrupted pre-upgrade run to resume.
+        """
+
+        return load_completed_cluster_checkpoints(
+            self.new_definitions_db,
+            root=self._normalize_root(root),
+            queue_cycle=queue_cycle,
+        )
 
     def _refresh_ngram_inventory(self) -> None:
         inventory = [
@@ -1324,6 +1352,17 @@ class RootExtractionCrew:
             clusters = unique
             total_clusters = len(clusters)
             best_config = clusters_result["config"]
+            completed_cluster_checkpoints = self._load_completed_cluster_checkpoints(
+                root_token,
+                queue_cycle=current_cycle,
+            )
+            if completed_cluster_checkpoints:
+                stream_text(
+                    f"[↺] Found {len(completed_cluster_checkpoints)} durable "
+                    f"cluster checkpoint{'s' if len(completed_cluster_checkpoints) != 1 else ''} "
+                    f"for {GOLD}{root_token.upper()}{RESET} in queue cycle "
+                    f"#{current_cycle + 1}. Exact matches will reuse saved work.\n\n"
+                )
 
             if len(clusters) == 0:
                 follow_phrase = ""
@@ -1557,6 +1596,17 @@ class RootExtractionCrew:
                         root_token.upper(),
                         reason_code="MERGED_CLUSTER_LESS_THAN_TWO_MEMBERS",
                         cluster_index=cluster_id + 1,
+                    )
+                    continue
+
+                signature = cluster_signature(merged_cluster)
+                checkpoint = completed_cluster_checkpoints.get(signature)
+                if checkpoint is not None:
+                    saved_index = int(checkpoint["cluster_index"]) + 1
+                    stream_text(
+                        f"[↺] Cluster #{cluster_id + 1} exactly matches saved "
+                        f"cluster #{saved_index} from this queue cycle. Reusing "
+                        "its persisted analysis without another LLM call.\n\n"
                     )
                     continue
 
@@ -1915,6 +1965,11 @@ class RootExtractionCrew:
 
                         # 4) commit once per cluster-member
                         self.new_definitions_db.commit()
+                    cursor.execute(
+                        "UPDATE clusters SET cluster_signature = ? WHERE cluster_id = ?",
+                        (signature, cluster_rowid),
+                    )
+                    self.new_definitions_db.commit()
                 else:
                     # 1) notify about the skip
                     stream_text(
@@ -2020,6 +2075,11 @@ class RootExtractionCrew:
 
                         # 4) commit once per cluster-member
                         self.new_definitions_db.commit()
+                    cursor.execute(
+                        "UPDATE clusters SET cluster_signature = ? WHERE cluster_id = ?",
+                        (signature, cluster_rowid),
+                    )
+                    self.new_definitions_db.commit()
 
             self._mark_root_complete(root_token)
             self._record_preanalysis_consumed(root_token)

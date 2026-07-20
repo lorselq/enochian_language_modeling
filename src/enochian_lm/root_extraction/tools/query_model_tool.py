@@ -678,7 +678,7 @@ class QueryModelTool(BaseTool):
             interrupted_state["partial_char_count"] = len(response_text)
             self._emit_progress_event(interrupted_state)
             logger.warning(
-                "Streaming response failed after %d characters; retrying once "
+                "Streaming response failed after %d characters; retrying "
                 "without streaming: %s",
                 len(response_text),
                 stream_error,
@@ -686,65 +686,92 @@ class QueryModelTool(BaseTool):
             if self.progress_style == "verbose":
                 print(
                     f"\n{YELLOW}⚠️ The model stream was interrupted. Retrying "
-                    f"this prompt once without streaming; the partial response "
+                    f"this prompt without streaming; the partial response "
                     f"will be discarded.{RESET}\n"
                 )
 
-        # 6) Retry an interrupted or content-free stream once without streaming.
+        # 6) Retry an interrupted or content-free stream without streaming.
         if self._stream_response and (stream_error is not None or not response_text):
             # Some providers may stream only reasoning metadata, while final text
             # remains available in a non-stream completion response. A fresh
             # non-stream request also recovers intermittent mid-stream SSE errors.
+            default_recovery_attempts = (
+                3 if source == "local" and stream_error is not None else 1
+            )
             try:
-                progress_state["state"] = "waiting for non-stream fallback"
-                self._emit_progress_event(_snapshot())
-                non_stream = client.chat.completions.create(
-                    model=os.getenv(model_env, ""),
-                    messages=[
-                        {"role": "system", "content": self.system_prompt},
-                        {"role": "user", "content": prompt},
-                    ],
-                    temperature=0.2,
-                    stream=False,
-                )
-                fallback_text = (
-                    non_stream.choices[0].message.content or ""
-                ).strip()
-                if not fallback_text and stream_error is not None:
-                    raise RuntimeError("Non-stream fallback returned no content")
-                response_text = fallback_text
-                if response_text:
-                    progress_state["state"] = "recovered with non-stream response"
-                    progress_state["chunk_count"] = 1
-                    progress_state["char_count"] = len(response_text)
-                    self._emit_progress_event(_snapshot())
-                    if stream_error is not None:
-                        self._emit(
-                            print_chunks,
-                            stream_callback,
-                            role_name or self.name,
-                            f"{GRAY}{response_text}{RESET}",
+                recovery_attempts = max(
+                    1,
+                    int(
+                        os.getenv(
+                            "ROOT_LLM_STREAM_RECOVERY_ATTEMPTS",
+                            str(default_recovery_attempts),
                         )
-            except Exception as exc:
-                if stream_error is not None:
-                    logger.warning(
-                        "Non-stream fallback failed after interrupted stream: %s",
-                        exc,
+                    ),
+                )
+            except ValueError:
+                recovery_attempts = default_recovery_attempts
+
+            fallback_error: Exception | None = None
+            for recovery_attempt in range(1, recovery_attempts + 1):
+                try:
+                    progress_state["state"] = "waiting for non-stream fallback"
+                    progress_state["recovery_attempt"] = recovery_attempt
+                    progress_state["recovery_attempts"] = recovery_attempts
+                    self._emit_progress_event(_snapshot())
+                    non_stream = client.chat.completions.create(
+                        model=os.getenv(model_env, ""),
+                        messages=[
+                            {"role": "system", "content": self.system_prompt},
+                            {"role": "user", "content": prompt},
+                        ],
+                        temperature=0.2,
+                        stream=False,
                     )
-                elif int(progress_state.get("reasoning_chunk_count") or 0) > 0:
-                    logger.warning(
-                        "Non-stream fallback failed after reasoning-only stream: %s",
-                        exc,
-                    )
-                else:
-                    logger.warning("Non-stream fallback failed: %s", exc)
-                failure_state = _snapshot()
-                failure_state["state"] = "non-stream fallback failed"
-                failure_state["warning"] = f"{type(exc).__name__}: {exc}"
-                self._emit_progress_event(failure_state)
-                if stream_error is not None:
-                    self._stop_heartbeat()
-                    raise stream_error from exc
+                    fallback_text = (
+                        non_stream.choices[0].message.content or ""
+                    ).strip()
+                    if not fallback_text and stream_error is not None:
+                        raise RuntimeError("Non-stream fallback returned no content")
+                    response_text = fallback_text
+                    fallback_error = None
+                    if response_text:
+                        progress_state["state"] = "recovered with non-stream response"
+                        progress_state["chunk_count"] = 1
+                        progress_state["char_count"] = len(response_text)
+                        self._emit_progress_event(_snapshot())
+                        if stream_error is not None:
+                            self._emit(
+                                print_chunks,
+                                stream_callback,
+                                role_name or self.name,
+                                f"{GRAY}{response_text}{RESET}",
+                            )
+                    break
+                except Exception as exc:
+                    fallback_error = exc
+                    if stream_error is not None:
+                        logger.warning(
+                            "Non-stream recovery attempt %d/%d failed after "
+                            "interrupted stream: %s",
+                            recovery_attempt,
+                            recovery_attempts,
+                            exc,
+                        )
+                    elif int(progress_state.get("reasoning_chunk_count") or 0) > 0:
+                        logger.warning(
+                            "Non-stream fallback failed after reasoning-only stream: %s",
+                            exc,
+                        )
+                    else:
+                        logger.warning("Non-stream fallback failed: %s", exc)
+                    failure_state = _snapshot()
+                    failure_state["state"] = "non-stream fallback failed"
+                    failure_state["warning"] = f"{type(exc).__name__}: {exc}"
+                    self._emit_progress_event(failure_state)
+
+            if fallback_error is not None and stream_error is not None:
+                self._stop_heartbeat()
+                raise stream_error from fallback_error
 
         if not response_text:
             response_text = "[ERROR] No content returned from remote/local model."

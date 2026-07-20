@@ -41,6 +41,20 @@ def _entry_set(entry, field: str, value) -> None:
 
 
 logger = logging.getLogger(__name__)
+FUZZY_CLUSTER_SEED = 42
+
+
+def _run_fuzzy_cmeans(data, *, n_clusters: int, m: float):
+    """Run fuzzy clustering with reproducible initialization."""
+
+    return cmeans(
+        data,
+        c=n_clusters,
+        m=m,
+        error=1e-6,
+        maxiter=1000,
+        seed=FUZZY_CLUSTER_SEED,
+    )
 
 
 class EmbeddingCache:
@@ -408,12 +422,10 @@ def tuned_cluster_definitions(texts, original_entries, embeddings, dist_matrix):
 
         else:  # fuzzy
             data = embeddings.T
-            cntr, u, *_ = cmeans(
+            cntr, u, *_ = _run_fuzzy_cmeans(
                 data,
-                c=params["n_clusters"],
+                n_clusters=params["n_clusters"],
                 m=params.get("m", 2.0),
-                error=1e-6,
-                maxiter=1000,
             )
             labels = np.argmax(u, axis=0)
             for j in range(params["n_clusters"]):

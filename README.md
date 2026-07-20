@@ -1231,8 +1231,13 @@ configured in `pyproject.toml`. Tests are the main automated guardrail.
   `LOCAL_MODEL_NAME` entry in `.env_local`; local root extraction may rewrite
   the full local file with the detected WSL host.
 - LLM response caching is stored in the insights database. Set
-  `ROOT_LLM_DISABLE_CACHE=1` to bypass it for a run. Set `ROOT_LLM_DEBUG=1` for
-  low-level request debugging.
+  `ROOT_LLM_DISABLE_CACHE=1` to bypass it for a run. Local interrupted streams
+  retry up to three non-stream completions by default; set
+  `ROOT_LLM_STREAM_RECOVERY_ATTEMPTS` to override that limit. Set
+  `ROOT_LLM_DEBUG=1` for low-level request debugging.
+- Root extraction checkpoints each fully persisted cluster. Restarted runs
+  reuse exact member-and-definition matches from the same queue cycle while
+  re-evaluating clusters whose evidence changed.
 - `PHRASE_RENDER_READ_TIMEOUT_SECONDS` can override the phrase-render read
   timeout. These environment knobs are advanced diagnostics rather than normal
   CLI parameters.

@@ -188,6 +188,7 @@ CREATE TABLE IF NOT EXISTS clusters (
   cohesion              REAL,
   semantic_coverage     REAL,
   best_config           TEXT,
+  cluster_signature     TEXT,
   residual_explained    REAL,
   residual_ratio        REAL,
   residual_headline     TEXT,
@@ -246,6 +247,7 @@ CREATE TABLE IF NOT EXISTS clusters (
   cohesion              REAL,
   semantic_coverage     REAL,
   best_config           TEXT,
+  cluster_signature     TEXT,
   residual_explained    REAL,
   residual_ratio        REAL,
   residual_headline     TEXT,
@@ -1348,6 +1350,7 @@ def init_db(path: str | PathLike[str]) -> None:
                 "residual_ratio": "REAL",
                 "residual_headline": "TEXT",
                 "residual_focus_prompt": "TEXT",
+                "cluster_signature": "TEXT",
             }
             for column, decl in shared_columns.items():
                 _add_column_if_missing(conn, "clusters", column, decl)
