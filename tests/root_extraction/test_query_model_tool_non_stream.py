@@ -9,6 +9,7 @@ transport logic we want to exercise here.
 from __future__ import annotations
 
 import importlib.util
+import sqlite3
 import sys
 import types
 from pathlib import Path
@@ -260,6 +261,208 @@ def test_query_model_tool_recovers_from_midstream_provider_error(monkeypatch) ->
         and event.get("char_count") == 22
         for event in events
     )
+
+
+def _install_fake_instructor(monkeypatch, create_with_completion):
+    """Install the narrow Instructor surface used by structured-call tests."""
+
+    class _ModeValue:
+        def __init__(self, value: str) -> None:
+            self.value = value
+
+    class _Mode:
+        JSON_SCHEMA = _ModeValue("json_schema")
+        OPENROUTER_STRUCTURED_OUTPUTS = _ModeValue("openrouter_structured_outputs")
+
+    class _InstructorRetryException(Exception):
+        def __init__(self, *, last_completion=None, n_attempts=5) -> None:
+            super().__init__("structured validation exhausted")
+            self.last_completion = last_completion
+            self.n_attempts = n_attempts
+
+    class _InstructorValidationError(Exception):
+        pass
+
+    class _IncompleteOutputException(Exception):
+        pass
+
+    class _HookName:
+        PARSE_ERROR = "parse_error"
+
+    class _Hooks:
+        def __init__(self) -> None:
+            self.handlers = {}
+
+        def on(self, name, handler) -> None:
+            self.handlers[name] = handler
+
+    instructor_module = types.ModuleType("instructor")
+    instructor_module.Mode = _Mode
+    instructor_module.from_openai = lambda _client, mode: SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(
+                create_with_completion=create_with_completion
+            )
+        )
+    )
+    core_module = types.ModuleType("instructor.core")
+    exceptions_module = types.ModuleType("instructor.core.exceptions")
+    exceptions_module.InstructorRetryException = _InstructorRetryException
+    exceptions_module.ValidationError = _InstructorValidationError
+    exceptions_module.IncompleteOutputException = _IncompleteOutputException
+    hooks_module = types.ModuleType("instructor.core.hooks")
+    hooks_module.HookName = _HookName
+    hooks_module.Hooks = _Hooks
+
+    monkeypatch.setitem(sys.modules, "instructor", instructor_module)
+    monkeypatch.setitem(sys.modules, "instructor.core", core_module)
+    monkeypatch.setitem(sys.modules, "instructor.core.exceptions", exceptions_module)
+    monkeypatch.setitem(sys.modules, "instructor.core.hooks", hooks_module)
+    return _InstructorRetryException
+
+
+def test_structured_call_is_non_streaming_and_canonical(monkeypatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    class _ResponseModel:
+        @classmethod
+        def model_json_schema(cls):
+            return {"type": "object", "properties": {"ROOT": {"type": "string"}}}
+
+    class _Parsed:
+        def model_dump_json(self, *, by_alias: bool, indent: int) -> str:
+            assert by_alias is True
+            assert indent == 2
+            return '{\n  "ROOT": "IO"\n}'
+
+    completion = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content='{"ROOT":"IO"}'))]
+    )
+
+    def create_with_completion(**kwargs):
+        calls.append(dict(kwargs))
+        return _Parsed(), completion
+
+    _install_fake_instructor(monkeypatch, create_with_completion)
+    query_model_tool_module = _load_query_model_tool_module()
+
+    class _FakeOpenAI:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+    monkeypatch.setattr(query_model_tool_module, "OpenAI", _FakeOpenAI)
+    monkeypatch.setenv("LOCAL_OPENAI_API_BASE", "http://localhost:1234")
+    monkeypatch.setenv("LOCAL_OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LOCAL_MODEL_NAME", "test-model")
+
+    tool = query_model_tool_module.QueryModelTool(
+        system_prompt="Return a root gloss.",
+        use_remote=False,
+        progress_style="silent",
+    )
+    tool._db = None
+    tool._run_id = None
+
+    result = tool._run_structured(
+        prompt="Analyze IO.",
+        response_model=_ResponseModel,
+        validation_context={"expected_root": "IO"},
+    )
+
+    assert result == {
+        "response_text": '{\n  "ROOT": "IO"\n}',
+        "gloss_model": "test-model",
+    }
+    assert calls[0]["stream"] is False
+    assert calls[0]["strict"] is True
+    assert calls[0]["max_tokens"] == 2048
+    assert calls[0]["validation_context"] == {"expected_root": "IO"}
+    assert calls[0]["max_retries"].stop.max_attempt_number == 5
+
+
+def test_structured_validation_exhaustion_is_not_multiplied_by_transport_retries(
+    monkeypatch,
+) -> None:
+    calls = 0
+    completion = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="not json"))]
+    )
+
+    retry_exception_type = None
+
+    def create_with_completion(**_kwargs):
+        nonlocal calls
+        calls += 1
+        raise retry_exception_type(last_completion=completion, n_attempts=5)
+
+    retry_exception_type = _install_fake_instructor(
+        monkeypatch,
+        create_with_completion,
+    )
+    query_model_tool_module = _load_query_model_tool_module()
+
+    class _FakeOpenAI:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+    class _ResponseModel:
+        @classmethod
+        def model_json_schema(cls):
+            return {"type": "object"}
+
+    monkeypatch.setattr(query_model_tool_module, "OpenAI", _FakeOpenAI)
+    monkeypatch.setenv("LOCAL_OPENAI_API_BASE", "http://localhost:1234")
+    monkeypatch.setenv("LOCAL_OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LOCAL_MODEL_NAME", "test-model")
+
+    tool = query_model_tool_module.QueryModelTool(
+        system_prompt="Return a root gloss.",
+        use_remote=False,
+        progress_style="silent",
+        remote_attempts=5,
+    )
+    audit_db = sqlite3.connect(":memory:")
+    audit_db.execute(
+        """
+        CREATE TABLE llm_job (
+            job_id INTEGER PRIMARY KEY,
+            run_id TEXT,
+            prompt_hash TEXT UNIQUE,
+            role TEXT,
+            model TEXT,
+            base_url TEXT,
+            temperature REAL,
+            system_prompt TEXT,
+            user_prompt TEXT,
+            request_json TEXT,
+            response_text TEXT,
+            tokens_in INTEGER,
+            tokens_out INTEGER,
+            cost_usd REAL,
+            status TEXT,
+            error TEXT,
+            finished_at TEXT
+        )
+        """
+    )
+    tool._db = audit_db
+    tool._run_id = "structured-test-run"
+
+    with pytest.raises(query_model_tool_module.StructuredOutputExhausted) as raised:
+        tool._run_structured(
+            prompt="Analyze IO.",
+            response_model=_ResponseModel,
+        )
+
+    assert calls == 1
+    assert raised.value.attempts == 5
+    assert raised.value.last_response == "not json"
+    status, raw_response, error = audit_db.execute(
+        "SELECT status, response_text, error FROM llm_job"
+    ).fetchone()
+    assert status == "failed"
+    assert raw_response == "not json"
+    assert "structured validation exhausted" in error
 
 
 def test_query_model_tool_reraises_stream_error_when_recovery_fails(

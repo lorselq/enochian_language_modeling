@@ -5,12 +5,21 @@ import os
 import sys
 import logging
 import httpx
+import hashlib
+import json
 import random
 import threading
 import time
 from yaspin import yaspin, Spinner
 from yaspin.spinners import Spinners
-from tenacity import retry, stop_after_attempt, wait_exponential, RetryCallState
+from tenacity import (
+    Retrying,
+    RetryCallState,
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 from collections.abc import Callable
 from typing import ClassVar, Literal
 from openai import OpenAI
@@ -18,6 +27,9 @@ from crewai.tools import BaseTool
 from pydantic import PrivateAttr
 from enochian_lm.root_extraction.utils.llm_jobs import (
     make_prompt_hash, llm_job_try_cache, llm_job_start, llm_job_finish
+)
+from enochian_lm.root_extraction.tools.structured_errors import (
+    StructuredOutputExhausted,
 )
 # Silence those INFO logs
 logging.getLogger("openai").setLevel(logging.WARNING)
@@ -792,6 +804,552 @@ class QueryModelTool(BaseTool):
             "response_text": response_text,
             "gloss_model": getattr(self, "gloss_model", "<unset>"),
         }
+
+    @staticmethod
+    def _completion_text(completion: object | None) -> str:
+        """Recover the provider's exact visible response for audit logging."""
+
+        if completion is None:
+            return ""
+        try:
+            content = completion.choices[0].message.content
+        except Exception:
+            content = None
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for item in content:
+                if isinstance(item, dict):
+                    text = item.get("text") or ""
+                else:
+                    text = getattr(item, "text", "") or ""
+                if text:
+                    parts.append(str(text))
+            return "".join(parts)
+        return ""
+
+    @staticmethod
+    def _structured_attempts() -> int:
+        try:
+            return max(1, int(os.getenv("ROOT_LLM_STRUCTURED_ATTEMPTS", "5")))
+        except ValueError:
+            return 5
+
+    @staticmethod
+    def _structured_max_tokens() -> int:
+        try:
+            return max(
+                256,
+                int(os.getenv("ROOT_LLM_STRUCTURED_MAX_TOKENS", "2048")),
+            )
+        except ValueError:
+            return 2048
+
+    @staticmethod
+    def _is_openrouter(base_url: str) -> bool:
+        return "openrouter.ai" in base_url.lower()
+
+    @staticmethod
+    def _validate_structured_cache(
+        response_model: type,
+        response_text: str,
+        validation_context: dict[str, object] | None,
+    ) -> tuple[object, str]:
+        parsed = response_model.model_validate_json(
+            response_text,
+            strict=True,
+            context=validation_context,
+        )
+        canonical = QueryModelTool._canonical_structured_text(parsed)
+        return parsed, canonical
+
+    @staticmethod
+    def _canonical_structured_text(parsed: object) -> str:
+        canonicalizer = getattr(parsed, "canonical_json", None)
+        if callable(canonicalizer):
+            return str(canonicalizer())
+        return parsed.model_dump_json(by_alias=True, indent=2)
+
+    def _structured_llm_call(
+        self,
+        *,
+        api_base_env: str,
+        api_key_env: str,
+        model_env: str,
+        prompt: str,
+        response_model: type,
+        validation_context: dict[str, object] | None = None,
+        stream_callback: Callable[[str, str], None] | None = None,
+        print_chunks: bool = False,
+        role_name: str | None = None,
+        progress_message: str | None = None,
+        progress_callback: Callable[[dict[str, object]], None] | None = None,
+    ) -> dict[str, str]:
+        """Run one non-streaming, schema-constrained provider interaction."""
+
+        # Keep Instructor lazy so ordinary prose calls and lightweight test
+        # harnesses do not need to import its OpenAI/Pydantic integrations.
+        import instructor
+        from instructor import Mode
+        from instructor.core.exceptions import (
+            IncompleteOutputException,
+            InstructorRetryException,
+            ValidationError as InstructorValidationError,
+        )
+        from instructor.core.hooks import HookName, Hooks
+        from pydantic import ValidationError
+
+        base_url = os.getenv(api_base_env, "[ERROR] could not get base URL!")
+        api_key = os.getenv(api_key_env, "[ERROR] could not get API key!")
+        model = os.getenv(model_env, "[ERROR] could not identify model!")
+        if base_url and not base_url.rstrip("/").endswith("/v1"):
+            base_url = f"{base_url.rstrip('/')}/v1"
+
+        source = "remote" if api_base_env == "REMOTE_OPENAI_API_BASE" else "local"
+        role = role_name or self.name
+        temperature = 0.2
+        max_validation_attempts = self._structured_attempts()
+        max_completion_tokens = self._structured_max_tokens()
+        self.gloss_model = model
+        self._current_source = source
+        self._progress_callback = progress_callback or self._progress_callback
+
+        mode = (
+            Mode.OPENROUTER_STRUCTURED_OUTPUTS
+            if self._is_openrouter(base_url)
+            else Mode.JSON_SCHEMA
+        )
+        schema = response_model.model_json_schema()
+        schema_fingerprint = hashlib.sha256(
+            json.dumps(schema, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        request_fingerprint = {
+            "structured_output": True,
+            "schema": schema_fingerprint,
+            "mode": str(mode.value),
+            "stream": False,
+            "strict": True,
+            "max_tokens": max_completion_tokens,
+        }
+        prompt_hash = make_prompt_hash(
+            system_prompt=self.system_prompt,
+            user_prompt=prompt,
+            role=role,
+            model=model,
+            temperature=temperature,
+            base_url=base_url,
+            request_fingerprint=request_fingerprint,
+        )
+        request_json = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": self.system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": temperature,
+            "stream": False,
+            "strict": True,
+            "structured_mode": str(mode.value),
+            "response_schema": schema,
+            "max_validation_attempts": max_validation_attempts,
+            "max_tokens": max_completion_tokens,
+        }
+
+        call_started = time.monotonic()
+        progress_state: dict[str, object] = {
+            "state": "waiting for structured response",
+            "attempt": self._current_attempt or 1,
+            "max_attempts": self._remote_attempts if source == "remote" else 1,
+            "source": source,
+            "validation_attempt": 1,
+            "max_validation_attempts": max_validation_attempts,
+            "elapsed_seconds": 0.0,
+        }
+
+        def _snapshot() -> dict[str, object]:
+            return {
+                **progress_state,
+                "elapsed_seconds": max(0.0, time.monotonic() - call_started),
+            }
+
+        self._emit_progress_event(_snapshot())
+        self._start_heartbeat(state_provider=_snapshot)
+
+        job_id = None
+        if self._db and self._run_id:
+            use_cache = os.getenv("ROOT_LLM_DISABLE_CACHE", "").strip().lower() not in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
+            cached = (
+                llm_job_try_cache(self._db, prompt_hash, run_id=self._run_id)
+                if use_cache
+                else None
+            )
+            if cached:
+                try:
+                    _, canonical = self._validate_structured_cache(
+                        response_model,
+                        cached["response_text"],
+                        validation_context,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Ignoring invalid structured-output cache entry for %s: %s",
+                        role,
+                        exc,
+                    )
+                    self._emit_progress_event(
+                        {
+                            **_snapshot(),
+                            "state": "ignored invalid structured cache",
+                            "warning": f"{type(exc).__name__}: {exc}",
+                        }
+                    )
+                else:
+                    try:
+                        job_id = llm_job_start(
+                            self._db,
+                            run_id=self._run_id,
+                            prompt_hash=prompt_hash,
+                            role=role,
+                            model=model,
+                            base_url=base_url,
+                            temperature=temperature,
+                            system_prompt=self.system_prompt,
+                            user_prompt=prompt,
+                            request_json=request_json,
+                        )
+                        llm_job_finish(
+                            self._db,
+                            job_id,
+                            response_text=cached["response_text"],
+                            status="cached",
+                        )
+                    except Exception:
+                        pass
+                    self._emit(
+                        print_chunks,
+                        stream_callback,
+                        role,
+                        f"{GRAY}{canonical}{RESET}",
+                    )
+                    self._emit_progress_event(
+                        {**_snapshot(), "state": "using cached structured response", "cached": True}
+                    )
+                    self._stop_heartbeat()
+                    return {"response_text": canonical, "gloss_model": model}
+
+            try:
+                job_id = llm_job_start(
+                    self._db,
+                    run_id=self._run_id,
+                    prompt_hash=prompt_hash,
+                    role=role,
+                    model=model,
+                    base_url=base_url,
+                    temperature=temperature,
+                    system_prompt=self.system_prompt,
+                    user_prompt=prompt,
+                    request_json=request_json,
+                )
+            except Exception:
+                job_id = None
+
+        if self.progress_style == "compact" and progress_message:
+            self._print_progress(progress_message, style="compact")
+
+        try:
+            client = OpenAI(
+                base_url=base_url,
+                api_key=api_key,
+                timeout=httpx.Timeout(
+                    self._read_timeout_seconds,
+                    read=self._read_timeout_seconds,
+                    write=10.0,
+                    connect=5.0,
+                ),
+            )
+            structured_client = instructor.from_openai(client, mode=mode)
+        except Exception as exc:
+            if self._db and job_id:
+                try:
+                    llm_job_finish(
+                        self._db,
+                        job_id,
+                        response_text="",
+                        status="failed",
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                except Exception:
+                    pass
+            self._stop_heartbeat()
+            raise
+        hooks = Hooks()
+        validation_failure_count = 0
+
+        def _on_parse_error(exc: Exception) -> None:
+            nonlocal validation_failure_count
+            validation_failure_count += 1
+            progress_state["state"] = "structured validation failed; retrying"
+            progress_state["validation_attempt"] = min(
+                validation_failure_count + 1,
+                max_validation_attempts,
+            )
+            self._emit_progress_event(
+                {
+                    **_snapshot(),
+                    "warning": f"{type(exc).__name__}: {exc}",
+                }
+            )
+
+        hooks.on(HookName.PARSE_ERROR, _on_parse_error)
+        validation_retry = Retrying(
+            stop=stop_after_attempt(max_validation_attempts),
+            retry=retry_if_exception_type(
+                (
+                    ValidationError,
+                    json.JSONDecodeError,
+                    InstructorValidationError,
+                    IncompleteOutputException,
+                )
+            ),
+        )
+        completion = None
+        raw_response = ""
+        extra_kwargs: dict[str, object] = {}
+        if self._is_openrouter(base_url):
+            extra_kwargs["extra_body"] = {"provider": {"require_parameters": True}}
+
+        try:
+            parsed, completion = structured_client.chat.completions.create_with_completion(
+                response_model=response_model,
+                validation_context=validation_context,
+                strict=True,
+                max_retries=validation_retry,
+                hooks=hooks,
+                model=model,
+                messages=[
+                    {"role": "system", "content": self.system_prompt},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=temperature,
+                max_tokens=max_completion_tokens,
+                stream=False,
+                **extra_kwargs,
+            )
+            raw_response = self._completion_text(completion)
+            canonical = self._canonical_structured_text(parsed)
+            if self._db and job_id:
+                try:
+                    llm_job_finish(
+                        self._db,
+                        job_id,
+                        response_text=raw_response or canonical,
+                        status="ok",
+                    )
+                except Exception:
+                    pass
+            self._emit(
+                print_chunks,
+                stream_callback,
+                role,
+                f"{GRAY}{canonical}{RESET}",
+            )
+            self._emit_progress_event(
+                {
+                    **_snapshot(),
+                    "state": "structured response complete",
+                    "char_count": len(canonical),
+                }
+            )
+            return {"response_text": canonical, "gloss_model": model}
+        except InstructorRetryException as exc:
+            raw_response = self._completion_text(getattr(exc, "last_completion", None))
+            attempts = int(getattr(exc, "n_attempts", max_validation_attempts))
+            if self._db and job_id:
+                try:
+                    llm_job_finish(
+                        self._db,
+                        job_id,
+                        response_text=raw_response,
+                        status="failed",
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                except Exception:
+                    pass
+            raise StructuredOutputExhausted(
+                source=source,
+                model=model,
+                attempts=attempts,
+                last_response=raw_response,
+                cause=exc,
+            ) from exc
+        except Exception as exc:
+            if self._db and job_id:
+                try:
+                    llm_job_finish(
+                        self._db,
+                        job_id,
+                        response_text=raw_response,
+                        status="failed",
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                except Exception:
+                    pass
+            raise
+        finally:
+            self._stop_heartbeat()
+
+    def _run_structured_endpoint_with_policy(
+        self,
+        *,
+        api_base_env: str,
+        api_key_env: str,
+        model_env: str,
+        prompt: str,
+        response_model: type,
+        validation_context: dict[str, object] | None = None,
+        stream_callback: Callable[[str, str], None] | None = None,
+        print_chunks: bool = False,
+        role_name: str | None = None,
+        progress_message: str | None = None,
+        progress_callback: Callable[[dict[str, object]], None] | None = None,
+    ) -> dict[str, str]:
+        """Retry provider transport errors without multiplying schema retries."""
+
+        source = "remote" if api_base_env == "REMOTE_OPENAI_API_BASE" else "local"
+        transport_attempts = self._remote_attempts if source == "remote" else 1
+        last_exc: Exception | None = None
+        for attempt in range(1, transport_attempts + 1):
+            self._current_attempt = attempt
+            self._current_source = source
+            try:
+                return self._structured_llm_call(
+                    api_base_env=api_base_env,
+                    api_key_env=api_key_env,
+                    model_env=model_env,
+                    prompt=prompt,
+                    response_model=response_model,
+                    validation_context=validation_context,
+                    stream_callback=stream_callback,
+                    print_chunks=print_chunks,
+                    role_name=role_name,
+                    progress_message=progress_message,
+                    progress_callback=progress_callback,
+                )
+            except StructuredOutputExhausted:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                if self._is_non_retryable_remote_error(exc) or attempt >= transport_attempts:
+                    break
+                delay = self._remote_retry_delay_seconds(attempt)
+                self._emit_progress_event(
+                    {
+                        "state": f"retrying after {source} transport failure",
+                        "attempt": attempt,
+                        "max_attempts": transport_attempts,
+                        "source": source,
+                        "warning": f"{type(exc).__name__}: {exc}",
+                        "retry_delay_seconds": delay,
+                    }
+                )
+                self._print_connection_retry(exc)
+                time.sleep(delay)
+        assert last_exc is not None
+        raise last_exc
+
+    def _run_structured(
+        self,
+        *,
+        prompt: str,
+        response_model: type,
+        validation_context: dict[str, object] | None = None,
+        stream_callback: Callable[[str, str], None] | None = None,
+        print_chunks: bool = False,
+        role_name: str | None = None,
+        progress_message: str | None = None,
+        progress_callback: Callable[[dict[str, object]], None] | None = None,
+    ) -> dict[str, str]:
+        """Run strict structured output remotely, with the same strict local fallback."""
+
+        self._progress_callback = progress_callback
+        try:
+            if self._use_remote:
+                try:
+                    return self._run_structured_endpoint_with_policy(
+                        api_base_env="REMOTE_OPENAI_API_BASE",
+                        api_key_env="REMOTE_OPENAI_API_KEY",
+                        model_env="REMOTE_MODEL_NAME",
+                        prompt=prompt,
+                        response_model=response_model,
+                        validation_context=validation_context,
+                        stream_callback=stream_callback,
+                        print_chunks=print_chunks,
+                        role_name=role_name,
+                        progress_message=progress_message,
+                        progress_callback=progress_callback,
+                    )
+                except Exception as exc:
+                    if not self._local_fallback_enabled:
+                        if isinstance(exc, StructuredOutputExhausted):
+                            raise
+                        raise StructuredOutputExhausted(
+                            source="remote",
+                            model=os.getenv(
+                                "REMOTE_MODEL_NAME",
+                                "[ERROR] could not identify model!",
+                            ),
+                            attempts=0,
+                            cause=exc,
+                        ) from exc
+                    logger.warning(
+                        "Remote structured LLM call failed; attempting strict local fallback: %s",
+                        exc,
+                    )
+                    self._emit_progress_event(
+                        {
+                            "state": "falling back to local structured model",
+                            "attempt": self._current_attempt or 1,
+                            "max_attempts": self._remote_attempts,
+                            "source": "remote",
+                            "warning": f"{type(exc).__name__}: {exc}",
+                        }
+                    )
+                    self._print_connection_retry(exc)
+                    self._print_fallback_notice()
+            try:
+                return self._run_structured_endpoint_with_policy(
+                    api_base_env="LOCAL_OPENAI_API_BASE",
+                    api_key_env="LOCAL_OPENAI_API_KEY",
+                    model_env="LOCAL_MODEL_NAME",
+                    prompt=prompt,
+                    response_model=response_model,
+                    validation_context=validation_context,
+                    stream_callback=stream_callback,
+                    print_chunks=print_chunks,
+                    role_name=role_name,
+                    progress_message=progress_message,
+                    progress_callback=progress_callback,
+                )
+            except StructuredOutputExhausted:
+                raise
+            except Exception as exc:
+                raise StructuredOutputExhausted(
+                    source="local",
+                    model=os.getenv(
+                        "LOCAL_MODEL_NAME", "[ERROR] could not identify model!"
+                    ),
+                    attempts=0,
+                    cause=exc,
+                ) from exc
+        finally:
+            self._stop_heartbeat()
+            self._progress_callback = None
 
     def _try_remote_once(
         self,

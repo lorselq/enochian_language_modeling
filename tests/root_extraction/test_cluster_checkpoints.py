@@ -252,6 +252,18 @@ def test_pipeline_schema_upgrade_adds_checkpoint_column(monkeypatch) -> None:
     assert "cluster_signature" in cluster_columns
 
 
+def test_evaluation_parser_uses_only_the_exact_validated_field(monkeypatch) -> None:
+    pipeline = _load_root_pipeline(monkeypatch)
+    crew = pipeline.RootExtractionCrew.__new__(pipeline.RootExtractionCrew)
+
+    assert crew._extract_evaluation(
+        '{"EVALUATION":"rejected","REASON":"The prior proposal was accepted."}'
+    ) == "rejected"
+    assert crew._extract_evaluation('{"EVALUATION":"accepted"}') == "accepted"
+    assert crew._extract_evaluation('{"evaluation":"accepted"}') is None
+    assert crew._extract_evaluation('prefix {"EVALUATION":"accepted"}') is None
+
+
 def test_process_ngrams_skips_exact_checkpoint_without_llm(monkeypatch) -> None:
     pipeline = _load_root_pipeline(monkeypatch)
     crew = pipeline.RootExtractionCrew.__new__(pipeline.RootExtractionCrew)
@@ -356,3 +368,96 @@ def test_process_ngrams_skips_exact_checkpoint_without_llm(monkeypatch) -> None:
     ]
     assert len(checkpoint_updates) == 1
     assert checkpoint_updates[0][0] == cluster_signature(second_cluster)
+
+
+def test_structured_gloss_exhaustion_leaves_root_resumable(monkeypatch) -> None:
+    pipeline = _load_root_pipeline(monkeypatch)
+    crew = pipeline.RootExtractionCrew.__new__(pipeline.RootExtractionCrew)
+    db = _RecordingDB()
+
+    def candidate(word: str, definition: str) -> dict[str, object]:
+        return {
+            "word": word.upper(),
+            "normalized": word,
+            "definition": definition,
+            "enhanced_definition": definition,
+            "source": "semantic",
+            "citations": [],
+        }
+
+    cluster = [
+        candidate("asone", "first sense"),
+        candidate("astwo", "second sense"),
+    ]
+    skip_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    completion_calls: list[str] = []
+    consumed_calls: list[str] = []
+
+    crew._normalize_root = lambda value: str(value or "").strip().lower()
+    crew._refresh_ngram_inventory = lambda: None
+    crew._load_queue_order = lambda: []
+    crew._get_current_cycle = lambda: 1
+    crew._is_root_processed = lambda *a, **k: False
+    crew._should_skip_single_occurrence = lambda *a, **k: False
+    crew._insert_skip = lambda *a, **k: skip_calls.append((a, k))
+    crew._mark_root_complete = lambda root: completion_calls.append(root)
+    crew._record_preanalysis_consumed = lambda root: consumed_calls.append(root)
+    crew.is_ngram_in_variants = lambda *a, **k: True
+    crew.get_matching_variant = lambda *a, **k: None
+    crew._build_stats_summary = lambda *a, **k: "summary"
+    crew.prejudge_cluster = lambda *a, **k: {
+        "needs_llm": True,
+        "action": "escalate",
+        "reason": "test",
+    }
+    crew._load_completed_cluster_checkpoints = lambda *a, **k: {}
+    crew.entries = []
+    crew.fasttext = object()
+    crew.sentence_model = object()
+    crew.subst_map = {}
+    crew.new_definitions_db = db
+    crew.ngram_db = db
+    crew.run_id = "resume-run"
+
+    class _Finder:
+        def get_all_ngram_candidates(self, *args, **kwargs):
+            return cluster
+
+    crew.candidate_finder = _Finder()
+    monkeypatch.setattr(
+        pipeline,
+        "find_semantically_similar_words",
+        lambda **kwargs: cluster,
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "cluster_definitions",
+        lambda *args, **kwargs: {
+            "clusters": [cluster],
+            "config": "stable-test-config",
+        },
+    )
+    monkeypatch.setattr(pipeline, "compute_cluster_cohesion", lambda *a, **k: 0.8)
+    monkeypatch.setattr(pipeline, "stream_text", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline.time, "sleep", lambda *a, **k: None)
+
+    def exhaust(*args, **kwargs):
+        raise pipeline.StructuredOutputExhausted(
+            source="local",
+            model="test-model",
+            attempts=5,
+            last_response="not json",
+        )
+
+    crew.evaluate_ngram = exhaust
+
+    crew.process_ngrams(single_ngram="AS", style="solo", max_words=1)
+
+    assert completion_calls == []
+    assert consumed_calls == []
+    assert len(skip_calls) == 1
+    assert skip_calls[0][1]["reason_code"] == (
+        "GLOSSATOR_STRUCTURED_OUTPUT_EXHAUSTED"
+    )
+    assert skip_calls[0][1]["cluster_index"] is None
+    assert not any("INSERT INTO clusters" in sql for sql, _params in db.statements)

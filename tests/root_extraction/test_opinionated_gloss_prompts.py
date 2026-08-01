@@ -60,6 +60,11 @@ class _CapturingQueryModelTool:
             "gloss_model": "test-model",
         }
 
+    def _run_structured(self, *, prompt: str, **kwargs) -> dict[str, str]:
+        """Expose the structured-call surface used by regular root glossing."""
+
+        return self._run(prompt, **kwargs)
+
 
 def _install_lightweight_stubs() -> None:
     """Install import stubs for optional prompt-engine dependencies.
@@ -218,6 +223,14 @@ def test_debate_prompt_files_include_opinionated_gloss_policy() -> None:
         assert "OHIO = woe" in source
         assert "woe-manifestation" in source
         assert "valence-bearing lemmas" in source
+
+
+def test_regular_debate_final_glossator_uses_shared_structured_schema() -> None:
+    source = (TOOLS_ROOT / "debate_engine.py").read_text()
+
+    assert "gloss_dict = agent_tool._run_structured(" in source
+    assert "response_model=RootGlossGeneration" in source
+    assert 'validation_context={"expected_root": root.upper()}' in source
 
 
 def test_active_prompt_files_do_not_use_old_negative_suppression() -> None:

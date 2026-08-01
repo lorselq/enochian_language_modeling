@@ -9,6 +9,7 @@ from enochian_lm.common.sqlite_bootstrap import sqlite3
 from crewai import Agent, Task, Crew
 from sentence_transformers import util
 from enochian_lm.root_extraction.tools.query_model_tool import QueryModelTool
+from enochian_lm.root_extraction.tools.root_gloss_schema import RootGlossGeneration
 from enochian_lm.root_extraction.utils.types_lexicon import EntryRecord
 from enochian_lm.root_extraction.utils.embeddings import (
     get_sentence_transformer,
@@ -374,11 +375,11 @@ OPINIONATED GLOSS STYLE: Write affirmative dictionary-style glosses, but preserv
           "EVALUATION": "accepted or rejected (choose exactly one)",
           "REASON": "1-3 sentences explaining the reason for the evaluation selected",
           "DEFINITION": "1-3 sentences of core semantics; use affirmative dictionary-style phrasing, but preserve evidence-backed hardship, distress, judgment, or affective force; avoid vague abstractions by themselves",
-          "EXAMPLE": "give 1-3 short English examples that show the concrete force of the gloss, including hardship or judgment when the evidence supports it",
+          "EXAMPLE": ["give 1-3 short English examples that show the concrete force of the gloss, including hardship or judgment when the evidence supports it"],
           "DECODING_GUIDE": "concrete rules to resolve compound words, <=25 words; name the semantic force the root adds, not only an abstract category",
           "SEMANTIC_CORE": ["up to three concrete nouns or gerunds that capture the semantic force of the root {root.upper()}; pair abstractions like state/presence with the specific affect, judgment, hardship, or action when present"],
           "NEGATIVE_CONTRAST": ["max 4 phrases (e.g., 'non-temporal', 'non-agentive')"],
-          "CONTRIBUTION": {{"concrete lemmas describing what {root.upper()} contributes, including valence-bearing lemmas when supported": 0.0}},
+          "CONTRIBUTION": [{{"lemma": "concrete semantic contribution from {root.upper()}, including valence-bearing lemmas when supported", "weight": 0.0}}],
           "POS_BIAS": {{"nounness": 0.0, "modifier": 0.0, "verbness": 0.0}},
           "ATTACHMENT": {{
             "prefix": {{"prob": 0.0}},
@@ -390,7 +391,7 @@ OPINIONATED GLOSS STYLE: Write affirmative dictionary-style glosses, but preserv
           "RESIDUAL_IMPACT": {{
             "coverage_gain_mean": 0.0,
             "residual_drop_mean": 0.0,
-            "n_examples": "number of examples given"
+            "n_examples": 0
           }},
           "EVIDENCE": [
 {indented_evidence}
@@ -418,12 +419,12 @@ OPINIONATED GLOSS STYLE: Write affirmative dictionary-style glosses, but preserv
           "DECODING_GUIDE": "Prefix 'sub-' = underwater; suffix '-er' = agent. 'Marine' as base = sea-related. Compounds follow literal structural meaning.",
           "SEMANTIC_CORE": ["sea", "ocean", "navigation"],
           "NEGATIVE_CONTRAST": ["freshwater", "terrestrial", "inland", "non-aquatic"],
-          "CONTRIBUTION": {
-            "sea": 0.95,
-            "ocean": 0.9,
-            "saltwater": 0.85,
-            "naval": 0.75
-          },
+          "CONTRIBUTION": [
+            {"lemma": "sea", "weight": 0.95},
+            {"lemma": "ocean", "weight": 0.9},
+            {"lemma": "saltwater", "weight": 0.85},
+            {"lemma": "naval", "weight": 0.75}
+          ],
           "POS_BIAS": {
             "nounness": 0.95,
             "modifier": 0.3,
@@ -777,7 +778,7 @@ TASKS:
                 Output **ONLY** a JSON object adhering to the provided schema—no preface, explanations, or markdown.
 
                 Decision policy:
-                • If evidence is insufficient: set "EVALUATION":"rejected" and give a brief "REASON". Set all other fields to "" or [] as appropriate.
+                • If evidence is insufficient: set "EVALUATION":"rejected" and give a brief "REASON". Keep every schema key and use typed empty values: strings "", arrays [] (including CONTRIBUTION), and zero-valued nested numeric objects.
                 • If evidence suffices: set "EVALUATION":"accepted" and complete all remaining fields per the schema.
 
                 Hard constraints:
@@ -793,14 +794,14 @@ TASKS:
                 - Abstractions such as "state", "condition", "presence", "existence", or "manifestation" are allowed only when paired with the concrete force they carry, such as "manifested distress", "afflicted condition", or "judgment-laden proclamation".
                 - For OHIO-style evidence, prefer concrete readings like distress, affliction, woe-manifestation, vocalized judgment, or suffered condition over bare phrases like "state of being".
 
-                • If any field would require inventing Enochian forms (e.g., NEGATIVE_TESTS), OMIT THAT FIELD entirely.
+                • If any analytical value would require inventing Enochian forms, use its schema-appropriate empty value while retaining the field.
                 • Output ONLY the JSON object—no preface, no markdown, no extra text.
 
                 Notes for precision:
                 • "EXAMPLE" uses English scaffolding only (no new Enochian strings).
                 • "DECODING_GUIDE" should be operational (e.g., “^ROOT.* → +FEATURE; suffix X adds +FUNCTION”).
-                • "contribution" values follow the form bucket[:value], e.g., "action:high", "volition:medium".
-                • If you cannot truthfully populate a field without invention, emit "" or [] (or omit the field if instructed above).
+                • "CONTRIBUTION" is a list of unique lemma/weight objects; each weight is numeric from 0.0 to 1.0.
+                • If you cannot truthfully populate a field without invention, emit its schema-appropriate empty value and retain every key.
 
                 {gloss_output_template}
 
@@ -1094,8 +1095,10 @@ TASKS:
                 f"## Expected output:\n{tasks['gloss'].expected_output}"
             )
             glossator_prompt = "\n".join(debate_history_pregloss)
-            gloss_dict = agent_tool._run(
+            gloss_dict = agent_tool._run_structured(
                 prompt=glossator_prompt,
+                response_model=RootGlossGeneration,
+                validation_context={"expected_root": root.upper()},
                 stream_callback=glossator_cb,
                 print_chunks=True,
                 role_name="🧐\tGlossator",

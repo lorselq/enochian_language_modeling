@@ -8,6 +8,7 @@ from enochian_lm.common.sqlite_bootstrap import sqlite3
 from crewai import Task
 
 from enochian_lm.root_extraction.tools.query_model_tool import QueryModelTool
+from enochian_lm.root_extraction.tools.root_gloss_schema import RootGlossGeneration
 from enochian_lm.root_extraction.utils.types_lexicon import EntryRecord
 from enochian_lm.root_extraction.utils.embeddings import (
     get_sentence_transformer,
@@ -173,11 +174,11 @@ Be thorough, avoid vague generalizations, and always back claims with observed d
           "EVALUATION": "accepted or rejected (choose exactly one)",
           "REASON": "1-3 sentences explaining the reason for the evaluation selected",
           "DEFINITION": "1-3 sentences of core semantics; use affirmative dictionary-style phrasing, but preserve evidence-backed hardship, distress, judgment, or affective force; avoid vague abstractions by themselves",
-          "EXAMPLE": "give 1-3 short English examples that show the concrete force of the gloss, including hardship or judgment when the evidence supports it",
+          "EXAMPLE": ["give 1-3 short English examples that show the concrete force of the gloss, including hardship or judgment when the evidence supports it"],
           "DECODING_GUIDE": "concrete rules to resolve compound words, <=25 words; name the semantic force the root adds, not only an abstract category",
           "SEMANTIC_CORE": ["up to three concrete nouns or gerunds that capture the semantic force of the root {root.upper()}; pair abstractions like state/presence with the specific affect, judgment, hardship, or action when present"],
           "NEGATIVE_CONTRAST": ["max 4 phrases (e.g., 'non-temporal', 'non-agentive')"],
-          "CONTRIBUTION": {{"concrete lemmas describing what {root.upper()} contributes, including valence-bearing lemmas when supported": 0.0}},
+          "CONTRIBUTION": [{{"lemma": "concrete semantic contribution from {root.upper()}, including valence-bearing lemmas when supported", "weight": 0.0}}],
           "POS_BIAS": {{"nounness": 0.0, "modifier": 0.0, "verbness": 0.0}},
           "ATTACHMENT": {{
             "prefix": {{"prob": 0.0}},
@@ -264,13 +265,13 @@ Be thorough, avoid vague generalizations, and always back claims with observed d
 
         OUTPUT (JSON ONLY; use double quotes; no trailing commas)
 
-        If "evaluation":"rejected" → populate "reason" with the reason for the rejection. Fill remaining fields as either "" or [] as appropriate
+        If "evaluation":"rejected" → populate "reason" with the reason for the rejection. Keep every schema key and use typed empty values: strings "", arrays [] (including CONTRIBUTION), and zero-valued nested numeric objects.
 
         If "evaluation":"accepted" → populate "reason" with the reason for acceptance. Fill remaining fields per the schema
 
         Numeric scores are floats 0.00–1.00.
 
-        The following JSON is a template for what keys there are and what the requirements are for each value. In all instances but the key-val pairs in CONTRIBUTION, the keys are to remain the same. If the value is a number, it is an example; if the value is a string, it contains instructions; if the value is either an array or an object, the value must have that structure (and again, string values are instructions and numbers are examples).
+        The following JSON is a template for what keys there are and what the requirements are for each value. CONTRIBUTION is a bounded list whose lemma values are the only dynamic labels. All other keys remain the same. If the value is a number, it is an example; if the value is a string, it contains instructions; if the value is either an array or an object, the value must have that structure (and again, string values are instructions and numbers are examples).
 
         {output_template}
 
@@ -295,12 +296,12 @@ Be thorough, avoid vague generalizations, and always back claims with observed d
           "DECODING_GUIDE": "Prefix 'sub-' = underwater; suffix '-er' = agent. 'Marine' as base = sea-related. Compounds follow literal structural meaning.",
           "SEMANTIC_CORE": ["sea", "ocean", "navigation"],
           "NEGATIVE_CONTRAST": ["freshwater", "terrestrial", "inland", "non-aquatic"],
-          "CONTRIBUTION": {
-            "sea": 0.95,
-            "ocean": 0.9,
-            "saltwater": 0.85,
-            "naval": 0.75
-          },
+          "CONTRIBUTION": [
+            {"lemma": "sea", "weight": 0.95},
+            {"lemma": "ocean", "weight": 0.9},
+            {"lemma": "saltwater", "weight": 0.85},
+            {"lemma": "naval", "weight": 0.75}
+          ],
           "POS_BIAS": {
             "nounness": 0.95,
             "modifier": 0.3,
@@ -394,11 +395,13 @@ Be thorough, avoid vague generalizations, and always back claims with observed d
     stream_text(do_it_all.description)
     print(f"\n{RESET}\n")
 
-    raw_response = lexicographer._run(
+    raw_response = lexicographer._run_structured(
         prompt=do_it_all.description,
+        response_model=RootGlossGeneration,
+        validation_context={"expected_root": root.upper()},
         stream_callback=lexicographer_cb,
         print_chunks=True,
-        role_name="👩‍🏫\tLexicographer",
+        role_name="👩‍🏫\tGlossator",
     )
     response = raw_response["response_text"]
     model = raw_response["gloss_model"]
