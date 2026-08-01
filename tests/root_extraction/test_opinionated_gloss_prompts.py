@@ -170,6 +170,30 @@ def _assert_evidence_bound_prompt(prompt: str) -> None:
     assert "non-negative definition" not in prompt
 
 
+def _assert_maximum_specificity_policy(prompt: str) -> None:
+    """Assert that a gloss prompt forbids evidence-losing generalization.
+
+    Why: an evidence-bound gloss can still collapse a narrow sense into a vague
+    hypernym or existential placeholder.
+    How: require the concrete hierarchy, connotation-neutrality, and final
+    specificity-check instructions in the rendered prompt.
+    Responsibility: preserve the narrowest supported sense across every output
+    field without licensing unsupported detail.
+    """
+
+    assert "MAXIMUM EVIDENCE-SUPPORTED SPECIFICITY (NON-NEGOTIABLE)" in prompt
+    assert "narrowest meaning licensed by the strongest coherent INPUT evidence" in prompt
+    assert "never add an unsupported detail, and never discard a supported one" in prompt
+    assert "generic hypernym, bare abstraction, or existential/copular placeholder" in prompt
+    assert '"shape"' in prompt
+    assert '"exists"' in prompt
+    assert "positive, negative, neutral, mixed" in prompt
+    assert "Never sanitize, euphemize, neutralize, intensify, or reverse" in prompt
+    assert "multiple distinct narrow senses" in prompt
+    assert "Specificity outranks brevity" in prompt
+    assert "every EVIDENCE effect" in prompt
+
+
 def test_solo_residual_prompt_uses_only_input_for_semantic_candidates() -> None:
     """Render the residual solo prompt and verify the evidence-bound policy.
 
@@ -206,7 +230,47 @@ def test_classic_solo_prompt_uses_only_input_for_semantic_candidates() -> None:
         use_remote=False,
     )
 
-    _assert_evidence_bound_prompt(str(result["Glossator_Prompt"]))
+    rendered_prompt = str(result["Glossator_Prompt"])
+    _assert_evidence_bound_prompt(rendered_prompt)
+    _assert_maximum_specificity_policy(rendered_prompt)
+    _assert_maximum_specificity_policy(
+        _CapturingQueryModelTool.calls[-1]["system_prompt"]
+    )
+
+
+def test_classic_solo_prompt_preserves_narrow_geometric_evidence() -> None:
+    """Keep a geometric subtype from being flattened into a generic shape.
+
+    Why: NAZ has previously lost its concrete geometric reading during glossing.
+    How: render a prompt whose INPUT supplies a rectangular-prism sense and
+    verify that the prompt contains both that evidence and the anti-hypernym rule.
+    Responsibility: cover the motivating narrow-sense regression without making
+    that sense a reusable instruction example for unrelated roots.
+    """
+
+    _CapturingQueryModelTool.calls.clear()
+    candidate = {
+        "word": "NAZOR",
+        "normalized": "nazor",
+        "definition": "rectangular prism",
+        "enhanced_definition": "a rectangular prism with six rectangular faces",
+        "fasttext": 0.93,
+        "semantic": 0.89,
+        "tier": "Very strong connection",
+    }
+    result = solo_agent_ngram_analysis(
+        root="NAZ",
+        candidates=[candidate],
+        stats_summary="NAZOR has strong morphological and semantic support.",
+        use_remote=False,
+    )
+
+    rendered_prompt = str(result["Glossator_Prompt"])
+    assert "rectangular prism with six rectangular faces" in rendered_prompt
+    _assert_maximum_specificity_policy(rendered_prompt)
+    assert "rectangular prism" not in (
+        TOOLS_ROOT / "solo_analysis_engine.py"
+    ).read_text()
 
 
 def test_debate_prompt_files_include_evidence_bound_gloss_policy() -> None:
@@ -229,6 +293,17 @@ def test_debate_prompt_files_include_evidence_bound_gloss_policy() -> None:
         assert "woe-manifestation" not in source
         assert '"ROOT": "MARINE"' not in source
         assert '"ROOT": "ABLOV"' not in source
+
+
+def test_regular_debate_passes_maximum_specificity_policy_to_glossator() -> None:
+    """Require the policy in both system and task prompts for debate glossing."""
+
+    source = (TOOLS_ROOT / "debate_engine.py").read_text()
+    _assert_maximum_specificity_policy(source)
+    assert source.count("{GLOSS_SPECIFICITY_POLICY}") == 2
+    assert "narrowest INPUT-supported dictionary gloss" in source
+    assert "maximally specific INPUT-supported nouns or gerunds" in source
+    assert "never shorten away evidence-supported specificity" in source
 
 
 def test_regular_debate_final_glossator_uses_streamed_model_call() -> None:

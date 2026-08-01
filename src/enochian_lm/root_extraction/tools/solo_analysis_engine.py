@@ -22,6 +22,18 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 embedder = get_sentence_transformer("all-MiniLM-L6-v2")
 
+GLOSS_SPECIFICITY_POLICY = """
+MAXIMUM EVIDENCE-SUPPORTED SPECIFICITY (NON-NEGOTIABLE)
+------------------------------------------------------
+- State the narrowest meaning licensed by the strongest coherent INPUT evidence. Specificity is not speculation: never add an unsupported detail, and never discard a supported one.
+- Preserve the most specific head noun or predicate and every supported distinguishing feature, including subtype, physical form, geometry, material, function, action, manner, result, participants, polarity, intensity, agency, affectedness, and affect.
+- Do not use a generic hypernym, bare abstraction, or existential/copular placeholder (for example: "thing", "entity", "object", "form", "shape", "state", "quality", "being", "existence", "exists", "is", "does", or "has") when INPUT identifies the kind of thing, shape, state, quality, action, or relation. Name that narrow kind directly.
+- If the evidence is genuinely abstract, name the most specific evidenced relation, process, condition, or state; never retreat to an uninformative gloss such as "exists".
+- Apply exactly the same specificity standard to positive, negative, neutral, mixed, harmful, beneficial, sacred, taboo, or otherwise connoted evidence. Never sanitize, euphemize, neutralize, intensify, or reverse the attested connotation.
+- If INPUT supports multiple distinct narrow senses, state those supported senses explicitly rather than collapsing them into a vague umbrella term. Reject the gloss if the evidence cannot support a precise formulation.
+- Specificity outranks brevity. Before returning, perform a specificity check on DEFINITION, SEMANTIC_CORE, CONTRIBUTION, EXAMPLE, DECODING_GUIDE, and every EVIDENCE effect: replace avoidable generic wording with the narrowest INPUT-supported wording and retain every supported distinction.
+""".strip()
+
 
 def _get_field(item, field, default=""):
     if isinstance(item, dict):
@@ -132,7 +144,9 @@ All reasoning must rely exclusively on **internal evidence**—relationships and
 
 Your tone must be confident, scholarly, and analytical.
 
-Be thorough, avoid vague generalizations, and always back claims with observed data.""",
+Be thorough, avoid vague generalizations, and always back claims with observed data.
+
+{GLOSS_SPECIFICITY_POLICY}""",
         name="Lexicographer",
         description="",
         use_remote=use_remote,
@@ -172,12 +186,12 @@ Be thorough, avoid vague generalizations, and always back claims with observed d
           "ROOT": "{root.upper()}",
           "EVALUATION": "accepted or rejected (choose exactly one)",
           "REASON": "1-3 sentences explaining the reason for the evaluation selected",
-          "DEFINITION": "1-3 sentences of core semantics; use only meanings supported by INPUT; preserve its specificity, polarity, and intensity; do not broaden a concrete sense without evidence",
-          "EXAMPLE": ["give 1-3 short English examples that instantiate the accepted gloss without adding semantic content absent from INPUT"],
-          "DECODING_GUIDE": "concrete rules to resolve compound words, <=25 words; state only the root contribution supported by INPUT",
-          "SEMANTIC_CORE": ["up to three concrete nouns or gerunds for the meaning of {root.upper()}, each grounded in INPUT; do not use an instruction example or an imported precedent as evidence"],
+          "DEFINITION": "1-3 sentences giving the narrowest INPUT-supported dictionary gloss; retain the most specific head noun or predicate, every supported distinguishing feature, polarity, and intensity; specificity outranks brevity",
+          "EXAMPLE": ["give 1-3 short English examples that instantiate the full specificity and connotation of the accepted gloss without adding semantic content absent from INPUT"],
+          "DECODING_GUIDE": "concrete rules to resolve compound words, <=25 words; state the narrowest INPUT-supported root contribution without generalizing away a distinguishing feature",
+          "SEMANTIC_CORE": ["up to three maximally specific INPUT-supported nouns or gerunds for {root.upper()}; do not use generic hypernyms or existential placeholders when INPUT supports a narrower term"],
           "NEGATIVE_CONTRAST": ["max 4 contrast phrases supported by INPUT"],
-          "CONTRIBUTION": {{"concrete, INPUT-supported semantic contribution from {root.upper()}": 0.0}},
+          "CONTRIBUTION": {{"narrowest INPUT-supported semantic contribution from {root.upper()}, retaining all supported distinctions and connotation": 0.0}},
           "POS_BIAS": {{"nounness": 0.0, "modifier": 0.0, "verbness": 0.0}},
           "ATTACHMENT": {{
             "prefix": {{"prob": 0.0}},
@@ -213,10 +227,12 @@ Be thorough, avoid vague generalizations, and always back claims with observed d
 
         EVIDENCE-BOUND GLOSS STYLE
         --------------------------
-        - Derive every semantic term from the supplied INPUT. Instructions, schema labels, and formatting examples are not evidence and must not supply or privilege a possible reading.
+        - Derive every semantic term from the supplied INPUT, then express it at maximum evidence-supported specificity. Instructions, schema labels, and formatting examples are not evidence and must not supply or privilege a possible reading.
         - Write affirmative dictionary-style glosses while retaining the evidence's concrete distinctions, including polarity, intensity, agency, affectedness, and affect when they are present.
         - Do not replace a specific attested sense with a broader abstraction unless the INPUT supports that abstraction and the attested distinctions remain explicit.
         - Apply this evidence-bound rule independently to DEFINITION, SEMANTIC_CORE, CONTRIBUTION, EXAMPLE, DECODING_GUIDE, and EVIDENCE. Do not import a named precedent or stock gloss from another analysis.
+
+        {GLOSS_SPECIFICITY_POLICY}
 
         INPUT
 
@@ -240,7 +256,7 @@ Be thorough, avoid vague generalizations, and always back claims with observed d
 
         MUST ACCEPT IF ALL TRUE
 
-        ≥70% of related words cohere semantically (abstract OK)
+        ≥70% of related words cohere semantically (an abstract reading is acceptable only when genuinely required by INPUT, and must still name the narrowest evidenced relation, process, condition, or state)
 
         ≥1 derivational pattern (prefix/suffix/infix)
 
@@ -277,7 +293,7 @@ Be thorough, avoid vague generalizations, and always back claims with observed d
         CONSTRAINTS
         - Use only data in INPUT; no external etymologies or languages.
         - Do not cite or invent Enochian items beyond {candidate_list}.
-        - Be concise; no hedging. If any required field cannot be confidently filled, set "evaluation":"rejected".
+        - Be economical and do not hedge, but never shorten away evidence-supported specificity. If any required field cannot be confidently filled, set "evaluation":"rejected".
         """
     ).strip()
 
