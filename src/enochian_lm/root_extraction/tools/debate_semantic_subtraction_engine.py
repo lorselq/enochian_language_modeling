@@ -328,14 +328,14 @@ def debate_semantic_subtraction(
                         "loc": "dict/corpus",
                         "note": {
                             "role": 'must be one of: "prefix", "suffix", "free", "infix" (choose exactly one)',
-                            "effect": f"concrete effect of {root.upper()} on {word}; preserve hardship, distress, judgment, affective force, or other valence if the host sense shows it",
+                            "effect": f"concrete effect of {root.upper()} on {word}; infer it only from this item's sense and other INPUT evidence, preserving all supported semantic distinctions",
                             "sense_alignment": (
                                 "cosine-ish semantic alignment between the sense of "
                                 f"{word} and {root.upper()}'s proposed semantics"
                             ),
                             "confidence": "must be a float between 0.0 and 1.0 (e.g., 0.75, 0.92)",
                             "note": (
-                                f"break down how {root.upper()} contributes to the sense of {word}; do not reduce woe, suffering, judgment, or other concrete force to a bare state or condition"
+                                f"break down how {root.upper()} contributes to the sense of {word} using only INPUT evidence; do not add a reading supplied by instructions or an unrelated precedent"
                             ),
                         },
                     },
@@ -426,7 +426,7 @@ Your tone is incisive, precise, and intellectually honest.""",
         "glossator": QueryModelTool(
             system_prompt="""You are a highly precise Enochian glossator. Your role is to propose a single, clear, authoritative dictionary-style definition for a root word that has been approved by an adjudicator. Use the prior linguistic analysis to distill the core conceptual meaning of the word, based solely on its internal usage patterns, morphology, and semantic range across the cited examples. Avoid descriptive summaries. Instead, craft a definition that would be suitable for formal inclusion in a lexicon. This definition should be concise (1-2 lines), but maximally informative. You must not reference English or natural-language etymology. Write in an academic tone, as if submitting this to a linguistic corpus project.
 
-OPINIONATED GLOSS STYLE: Write affirmative dictionary-style glosses, but preserve negative, painful, judgmental, affective, or hardship valence when the evidence carries it. Do not launder forceful evidence such as OHIO = woe into generic abstractions like "state of being" unless the abstraction is paired with concrete force such as manifested distress, afflicted condition, vocalized judgment, or suffered condition.""",
+EVIDENCE-BOUND GLOSS STYLE: Derive every semantic term from the supplied evidence. Instructions and schemas must not supply or privilege a possible reading. Preserve the evidence's concrete distinctions without importing named precedents or stock glosses from another analysis.""",
             name="Glossator",
             description="",
             use_remote=use_remote,
@@ -446,13 +446,13 @@ OPINIONATED GLOSS STYLE: Write affirmative dictionary-style glosses, but preserv
             "loc": "dict/corpus",
             "note": {
                 "role": 'must be one of: "prefix", "suffix", "free", "infix" (choose exactly one)',
-                "effect": f"concrete effect of {root.upper()} on <word>; preserve hardship, distress, judgment, affective force, or other valence if the host sense shows it",
+                "effect": f"concrete effect of {root.upper()} on <word>; infer it only from this item's sense and other INPUT evidence, preserving all supported semantic distinctions",
                 "sense_alignment": (
                     "cosine-ish semantic alignment between the sense of <word> and "
                     f"{root.upper()}'s proposed semantics"
                 ),
                 "confidence": "must be a float between 0.0 and 1.0 (e.g., 0.75, 0.92)",
-                "note": f"break down how {root.upper()} contributes to the sense of <word>; do not reduce woe, suffering, judgment, or other concrete force to a bare state or condition",
+                "note": f"break down how {root.upper()} contributes to the sense of <word> using only INPUT evidence; do not add a reading supplied by instructions or an unrelated precedent",
             },
         },
         ensure_ascii=False,
@@ -466,12 +466,12 @@ OPINIONATED GLOSS STYLE: Write affirmative dictionary-style glosses, but preserv
           "ROOT": "{root.upper()}",
           "EVALUATION": "accepted or rejected (choose exactly one)",
           "REASON": "1-3 sentences explaining the reason for the evaluation selected",
-          "DEFINITION": "1-3 sentences of core semantics; use affirmative dictionary-style phrasing, but preserve evidence-backed hardship, distress, judgment, or affective force; avoid vague abstractions by themselves",
-          "EXAMPLE": "give 1-3 short English examples that show the concrete force of the gloss, including hardship or judgment when the evidence supports it",
-          "DECODING_GUIDE": "concrete rules to resolve compound words, <=25 words; name the semantic force the root adds, not only an abstract category",
-          "SEMANTIC_CORE": ["up to three concrete nouns or gerunds that capture the semantic force of the root {root.upper()}; pair abstractions like state/presence with the specific affect, judgment, hardship, or action when present"],
-          "NEGATIVE_CONTRAST": ["max 4 phrases (e.g., 'non-temporal', 'non-agentive')"],
-          "CONTRIBUTION": {{"concrete lemmas describing what {root.upper()} contributes, including valence-bearing lemmas when supported": 0.0}},
+          "DEFINITION": "1-3 sentences of core semantics; use only meanings supported by INPUT; preserve its specificity, polarity, and intensity; do not broaden a concrete sense without evidence",
+          "EXAMPLE": "give 1-3 short English examples that instantiate the accepted gloss without adding semantic content absent from INPUT",
+          "DECODING_GUIDE": "concrete rules to resolve compound words, <=25 words; state only the root contribution supported by INPUT",
+          "SEMANTIC_CORE": ["up to three concrete nouns or gerunds for the meaning of {root.upper()}, each grounded in INPUT; do not use an instruction example or an imported precedent as evidence"],
+          "NEGATIVE_CONTRAST": ["max 4 contrast phrases supported by INPUT"],
+          "CONTRIBUTION": {{"concrete, INPUT-supported lemma describing what {root.upper()} contributes": 0.0}},
           "POS_BIAS": {{"nounness": 0.0, "modifier": 0.0, "verbness": 0.0}},
           "ATTACHMENT": {{
             "prefix": {{"prob": 0.0}},
@@ -503,99 +503,10 @@ OPINIONATED GLOSS STYLE: Write affirmative dictionary-style glosses, but preserv
         """
     ).strip()
 
-    gloss_example_output = textwrap.dedent(
-        """
-        {
-          "ROOT": "MARINE",
-          "EVALUATION": "accepted",
-          "REASON": "The root 'MARINE' consistently appears in words describing sea-related concepts with clear semantic alignment.",
-          "DEFINITION": "Relating to the sea or saltwater environments; specifically applicable to naval operations, marine biology, and coastal ecosystems.",
-          "EXAMPLE": [
-            "The submarine conducted deep-sea research.",
-            "A seasoned mariner navigated the ship through the channel."
-          ],
-          "DECODING_GUIDE": "Prefix 'sub-' = underwater; suffix '-er' = agent. 'Marine' as base = sea-related. Compounds follow literal structural meaning.",
-          "SEMANTIC_CORE": ["sea", "ocean", "navigation"],
-          "NEGATIVE_CONTRAST": ["freshwater", "terrestrial", "inland", "non-aquatic"],
-          "CONTRIBUTION": {
-            "sea": 0.95,
-            "ocean": 0.9,
-            "saltwater": 0.85,
-            "naval": 0.75
-          },
-          "POS_BIAS": {
-            "nounness": 0.95,
-            "modifier": 0.3,
-            "verbness": 0.05
-          },
-          "ATTACHMENT": {
-            "prefix": {
-              "prob": 0.8
-            },
-            "suffix": {
-              "prob": 0.85
-            },
-            "free": {
-              "prob": 0.1
-            },
-            "productivity": 0.75,
-            "exceptions": [
-              "'Maritime' is a distinct adjective form not directly formed with 'marine' as a suffix/prefix"
-            ]
-          },
-          "RESIDUAL_IMPACT": {
-            "coverage_gain_mean": 0.8,
-            "residual_drop_mean": 0.15,
-            "n_examples": 5
-          },
-          "SEMANTIC_SUBTRACTION": {
-            "residual_gloss": "sea-agent role",
-            "subtraction_explanation": "If SUBMARINE - SUB leaves MARINE-like semantics, the remainder consistently carries sea-domain meaning.",
-            "evidence": [
-              "SUBMARINE - SUB = MARINE-like sea semantics",
-              "MARINER - -ER leaves MARINE sea-domain base"
-            ],
-            "confidence": 0.86
-          },
-          "EVIDENCE": [
-            {
-              "word": "submarine",
-              "sense": "An underwater vessel",
-              "loc": "dict/corpus",
-              "note": {
-                "role": "prefix",
-                "effect": "The prefix 'sub-' adds 'underwater' meaning to 'marine'",
-                "sense_alignment": 0.85,
-                "confidence": 0.9,
-                "note": "'Marine' contributes the sea-related aspect; 'sub-' specifies location"
-              }
-            },
-            {
-              "word": "mariner",
-              "sense": "A sailor or navigator",
-              "loc": "dict/corpus",
-              "note": {
-                "role": "suffix",
-                "effect": "The suffix '-er' denotes an agent acting within maritime environments",
-                "sense_alignment": 0.9,
-                "confidence": 0.95,
-                "note": "'Marine' as base refers to sea contexts; '-er' creates an agent noun"
-              }
-            }
-          ],
-          "CONFIDENCE": {
-            "score": 0.92,
-            "drivers": [
-              "strong etymological consistency",
-              "clear semantic alignment in examples"
-            ],
-            "risks": [
-              "overlap with 'maritime' requires manual disambiguation"
-            ]
-          }
-        }
-        """
-    ).strip()
+    gloss_expected_output = (
+        "One JSON object matching the provided schema, with every semantic "
+        "value derived only from INPUT evidence."
+    )
 
     no_outside_speculation = "Use only the items provided in this prompt. Do **not** assume any extra-textual theology, mythology, or etymology."
     about_metrics = (
@@ -942,12 +853,12 @@ TASKS:
                 • Do NOT ask for more debate or add commentary.
                 • Be concrete: avoid vague hedging; prefer operational, testable phrasing.
 
-                OPINIONATED GLOSS STYLE
-                -----------------------
-                - Write affirmative dictionary-style glosses, but preserve negative, painful, judgmental, affective, or hardship valence when the evidence carries it.
-                - Do not launder evidence into generic abstractions. If a source sense is "woe", "suffering", "distress", "judgment", "curse", or another forceful condition, keep that force visible in DEFINITION, SEMANTIC_CORE, CONTRIBUTION, EXAMPLE, DECODING_GUIDE, and EVIDENCE.
-                - Abstractions such as "state", "condition", "presence", "existence", or "manifestation" are allowed only when paired with the concrete force they carry, such as "manifested distress", "afflicted condition", or "judgment-laden proclamation".
-                - For OHIO-style evidence, prefer concrete readings like distress, affliction, woe-manifestation, vocalized judgment, or suffered condition over bare phrases like "state of being".
+                EVIDENCE-BOUND GLOSS STYLE
+                --------------------------
+                - Derive every semantic term from the supplied INPUT. Instructions, schema labels, and formatting examples are not evidence and must not supply or privilege a possible reading.
+                - Write affirmative dictionary-style glosses while retaining the evidence's concrete distinctions, including polarity, intensity, agency, affectedness, and affect when they are present.
+                - Do not replace a specific attested sense with a broader abstraction unless the INPUT supports that abstraction and the attested distinctions remain explicit.
+                - Apply this evidence-bound rule independently to DEFINITION, SEMANTIC_CORE, CONTRIBUTION, EXAMPLE, DECODING_GUIDE, and EVIDENCE. Do not import a named precedent or stock gloss from another analysis.
 
                 • If any field would require inventing Enochian forms (e.g., NEGATIVE_TESTS), OMIT THAT FIELD entirely.
                 • Output ONLY the JSON object—no preface, no markdown, no extra text.
@@ -955,7 +866,7 @@ TASKS:
                 Notes for precision:
                 • "EXAMPLE" uses English scaffolding only (no new Enochian strings).
                 • "DECODING_GUIDE" should be operational (e.g., “^ROOT.* → +FEATURE; suffix X adds +FUNCTION”).
-                • "contribution" values follow the form bucket[:value], e.g., "action:high", "volition:medium".
+                • "contribution" values follow the form bucket[:value]; derive the bucket label from INPUT.
                 • If you cannot truthfully populate a field without invention, emit "" or [] (or omit the field if instructed above).
 
                 {gloss_output_template}
@@ -974,7 +885,7 @@ TASKS:
 
                 """
             ).strip(),
-            expected_output=gloss_example_output,
+            expected_output=gloss_expected_output,
         ),
 
     }

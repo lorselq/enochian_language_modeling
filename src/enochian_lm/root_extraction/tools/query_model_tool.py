@@ -5,18 +5,14 @@ import os
 import sys
 import logging
 import httpx
-import hashlib
-import json
 import random
 import threading
 import time
 from yaspin import yaspin, Spinner
 from yaspin.spinners import Spinners
 from tenacity import (
-    Retrying,
     RetryCallState,
     retry,
-    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
 )
@@ -27,9 +23,6 @@ from crewai.tools import BaseTool
 from pydantic import PrivateAttr
 from enochian_lm.root_extraction.utils.llm_jobs import (
     make_prompt_hash, llm_job_try_cache, llm_job_start, llm_job_finish
-)
-from enochian_lm.root_extraction.tools.structured_errors import (
-    StructuredOutputExhausted,
 )
 # Silence those INFO logs
 logging.getLogger("openai").setLevel(logging.WARNING)
@@ -47,9 +40,14 @@ YELLOW = "\033[38;5;190m"
 RESET = "\033[0m"
 
 
+class NonTextStreamContentError(TypeError):
+    """Raised when a provider puts a non-text value in streamed content."""
+
+
 class QueryModelTool(BaseTool):
     MAX_ATTEMPTS: int = 10
     REMOTE_ATTEMPTS: ClassVar[int] = 5
+    STREAM_RECOVERY_ATTEMPTS: ClassVar[int] = 5
     HEARTBEAT_INTERVAL_SECONDS: ClassVar[float] = 5.0
     default_name: ClassVar[str] = "Query LLM"
     default_description: ClassVar[str] = (
@@ -406,26 +404,40 @@ class QueryModelTool(BaseTool):
 
     @staticmethod
     def _extract_chunk_text(chunk) -> str:
-        """Extract visible text from streaming chunks across API variants."""
+        """Extract visible text and reject malformed non-text content values."""
         try:
             delta = chunk.choices[0].delta
         except Exception:
             return ""
 
-        content = getattr(delta, "content", "") or ""
+        content = getattr(delta, "content", "")
+        if content is None:
+            return ""
         if isinstance(content, str):
             return content
         if isinstance(content, list):
             parts: list[str] = []
             for item in content:
-                if isinstance(item, dict):
-                    text = item.get("text") or ""
+                if isinstance(item, str):
+                    text = item
+                elif isinstance(item, dict):
+                    text = item.get("text")
                 else:
-                    text = getattr(item, "text", "") or ""
-                if text:
+                    text = getattr(item, "text", None)
+                if text is None or text == "":
+                    continue
+                if isinstance(text, str):
                     parts.append(text)
+                    continue
+                raise NonTextStreamContentError(
+                    "stream content part contained a non-text value "
+                    f"of type {type(text).__name__}"
+                )
             return "".join(parts)
-        return ""
+        raise NonTextStreamContentError(
+            "stream content contained a non-text value "
+            f"of type {type(content).__name__}"
+        )
 
     @staticmethod
     def _extract_chunk_reasoning(chunk) -> str:
@@ -620,8 +632,12 @@ class QueryModelTool(BaseTool):
         def _consume_stream_item(chunk) -> bool:
             """Record one stream item and report whether it had visible text."""
 
-            nonlocal response_text
-            content = self._extract_chunk_text(chunk)
+            nonlocal response_text, stream_error
+            try:
+                content = self._extract_chunk_text(chunk)
+            except NonTextStreamContentError as exc:
+                stream_error = exc
+                return False
             if not content:
                 reasoning = self._extract_chunk_reasoning(chunk)
                 if reasoning:
@@ -656,26 +672,32 @@ class QueryModelTool(BaseTool):
         def _wait_for_first_content() -> None:
             while True:
                 chunk = _next_stream_item()
-                if chunk is stream_end or _consume_stream_item(chunk):
+                if chunk is stream_end:
                     return
+                if _consume_stream_item(chunk) or stream_error is not None:
+                    return
+
+        def _consume_current_stream(*, show_spinner: bool = False) -> None:
+            """Consume the active streamed completion into ``response_text``."""
+
+            if show_spinner and self.progress_style == "verbose":
+                with self._get_random_spinner():
+                    _wait_for_first_content()
+            else:
+                _wait_for_first_content()
+
+            while stream_error is None:
+                chunk = _next_stream_item()
+                if chunk is stream_end:
+                    break
+                had_content = _consume_stream_item(chunk)
+                if had_content and chunk.choices[0].finish_reason is not None:
+                    break
 
         # 4) Wait for the first real chunk. Verbose mode shows the playful
         # spinner; compact/silent modes stay quiet apart from an optional line.
-        if self._stream_response and self.progress_style == "verbose":
-            with self._get_random_spinner():
-                _wait_for_first_content()
-        elif self._stream_response:
-            _wait_for_first_content()
-
-        # 5) Consume the rest of the stream. Iteration errors are handled below;
-        # callback and response-processing errors still propagate unchanged.
-        while self._stream_response and stream_error is None:
-            chunk = _next_stream_item()
-            if chunk is stream_end:
-                break
-            had_content = _consume_stream_item(chunk)
-            if had_content and chunk.choices[0].finish_reason is not None:
-                break
+        if self._stream_response:
+            _consume_current_stream(show_spinner=True)
 
         if stream_error is not None:
             # OpenAI-compatible servers can accept a streaming request and then
@@ -691,99 +713,135 @@ class QueryModelTool(BaseTool):
             self._emit_progress_event(interrupted_state)
             logger.warning(
                 "Streaming response failed after %d characters; retrying "
-                "without streaming: %s",
+                "with a fresh streamed request: %s",
                 len(response_text),
                 stream_error,
             )
-            if self.progress_style == "verbose":
-                print(
-                    f"\n{YELLOW}⚠️ The model stream was interrupted. Retrying "
-                    f"this prompt without streaming; the partial response "
-                    f"will be discarded.{RESET}\n"
-                )
 
-        # 6) Retry an interrupted or content-free stream without streaming.
+        # 6) Retry an interrupted or content-free response as a fresh stream.
+        # The user can see each partial attempt, but only a complete attempt is
+        # returned to parsers or persisted in the LLM job cache.
         if self._stream_response and (stream_error is not None or not response_text):
-            # Some providers may stream only reasoning metadata, while final text
-            # remains available in a non-stream completion response. A fresh
-            # non-stream request also recovers intermittent mid-stream SSE errors.
-            default_recovery_attempts = (
-                3 if source == "local" and stream_error is not None else 1
-            )
+            default_recovery_attempts = self.STREAM_RECOVERY_ATTEMPTS
             try:
-                recovery_attempts = max(
-                    1,
-                    int(
-                        os.getenv(
-                            "ROOT_LLM_STREAM_RECOVERY_ATTEMPTS",
-                            str(default_recovery_attempts),
-                        )
+                recovery_attempts = min(
+                    self.STREAM_RECOVERY_ATTEMPTS,
+                    max(
+                        1,
+                        int(
+                            os.getenv(
+                                "ROOT_LLM_STREAM_RECOVERY_ATTEMPTS",
+                                str(default_recovery_attempts),
+                            )
+                        ),
                     ),
                 )
             except ValueError:
                 recovery_attempts = default_recovery_attempts
 
-            fallback_error: Exception | None = None
+            last_recovery_error: Exception = stream_error or RuntimeError(
+                "Stream returned no text content"
+            )
+            recovered = False
             for recovery_attempt in range(1, recovery_attempts + 1):
+                failure_summary = (
+                    f"{type(last_recovery_error).__name__}: "
+                    f"{last_recovery_error}"
+                )
+                notice = (
+                    f"\n{YELLOW}⚠️ Stream failed ({failure_summary}); starting "
+                    f"streamed "
+                    f"recovery {recovery_attempt}/{recovery_attempts}. "
+                    f"The prior partial response was discarded.{RESET}\n"
+                )
+                self._emit(
+                    print_chunks,
+                    stream_callback,
+                    role_name or self.name,
+                    notice,
+                )
+
+                response_text = ""
+                stream_error = None
+                progress_state["state"] = "starting streamed recovery"
+                progress_state["recovery_attempt"] = recovery_attempt
+                progress_state["recovery_attempts"] = recovery_attempts
+                progress_state["chunk_count"] = 0
+                progress_state["char_count"] = 0
+                progress_state["reasoning_chunk_count"] = 0
+                progress_state["reasoning_char_count"] = 0
+                self._emit_progress_event(_snapshot())
+
                 try:
-                    progress_state["state"] = "waiting for non-stream fallback"
-                    progress_state["recovery_attempt"] = recovery_attempt
-                    progress_state["recovery_attempts"] = recovery_attempts
-                    self._emit_progress_event(_snapshot())
-                    non_stream = client.chat.completions.create(
+                    completion = client.chat.completions.create(
                         model=os.getenv(model_env, ""),
                         messages=[
                             {"role": "system", "content": self.system_prompt},
                             {"role": "user", "content": prompt},
                         ],
                         temperature=0.2,
-                        stream=False,
+                        stream=True,
                     )
-                    fallback_text = (
-                        non_stream.choices[0].message.content or ""
-                    ).strip()
-                    if not fallback_text and stream_error is not None:
-                        raise RuntimeError("Non-stream fallback returned no content")
-                    response_text = fallback_text
-                    fallback_error = None
-                    if response_text:
-                        progress_state["state"] = "recovered with non-stream response"
-                        progress_state["chunk_count"] = 1
-                        progress_state["char_count"] = len(response_text)
-                        self._emit_progress_event(_snapshot())
-                        if stream_error is not None:
-                            self._emit(
-                                print_chunks,
-                                stream_callback,
-                                role_name or self.name,
-                                f"{GRAY}{response_text}{RESET}",
-                            )
-                    break
                 except Exception as exc:
-                    fallback_error = exc
-                    if stream_error is not None:
-                        logger.warning(
-                            "Non-stream recovery attempt %d/%d failed after "
-                            "interrupted stream: %s",
-                            recovery_attempt,
-                            recovery_attempts,
-                            exc,
-                        )
-                    elif int(progress_state.get("reasoning_chunk_count") or 0) > 0:
-                        logger.warning(
-                            "Non-stream fallback failed after reasoning-only stream: %s",
-                            exc,
-                        )
-                    else:
-                        logger.warning("Non-stream fallback failed: %s", exc)
+                    last_recovery_error = exc
+                    logger.warning(
+                        "Stream recovery attempt %d/%d could not start: %s",
+                        recovery_attempt,
+                        recovery_attempts,
+                        exc,
+                    )
                     failure_state = _snapshot()
-                    failure_state["state"] = "non-stream fallback failed"
+                    failure_state["state"] = "stream recovery connection failed"
                     failure_state["warning"] = f"{type(exc).__name__}: {exc}"
                     self._emit_progress_event(failure_state)
+                    continue
 
-            if fallback_error is not None and stream_error is not None:
+                progress_state["state"] = "waiting for recovery stream"
+                self._emit_progress_event(_snapshot())
+                _consume_current_stream()
+
+                if stream_error is not None:
+                    last_recovery_error = stream_error
+                    interrupted_state = _snapshot()
+                    interrupted_state["state"] = "stream recovery interrupted"
+                    interrupted_state["warning"] = (
+                        f"{type(stream_error).__name__}: {stream_error}"
+                    )
+                    interrupted_state["partial_char_count"] = len(response_text)
+                    self._emit_progress_event(interrupted_state)
+                    logger.warning(
+                        "Stream recovery attempt %d/%d failed after %d "
+                        "characters: %s",
+                        recovery_attempt,
+                        recovery_attempts,
+                        len(response_text),
+                        stream_error,
+                    )
+                    continue
+
+                if not response_text:
+                    last_recovery_error = RuntimeError(
+                        "Stream recovery returned no text content"
+                    )
+                    failure_state = _snapshot()
+                    failure_state["state"] = "stream recovery returned no content"
+                    failure_state["warning"] = str(last_recovery_error)
+                    self._emit_progress_event(failure_state)
+                    logger.warning(
+                        "Stream recovery attempt %d/%d returned no text content",
+                        recovery_attempt,
+                        recovery_attempts,
+                    )
+                    continue
+
+                recovered = True
+                progress_state["state"] = "recovered with streamed response"
+                self._emit_progress_event(_snapshot())
+                break
+
+            if not recovered:
                 self._stop_heartbeat()
-                raise stream_error from fallback_error
+                raise last_recovery_error
 
         if not response_text:
             response_text = "[ERROR] No content returned from remote/local model."
@@ -804,552 +862,6 @@ class QueryModelTool(BaseTool):
             "response_text": response_text,
             "gloss_model": getattr(self, "gloss_model", "<unset>"),
         }
-
-    @staticmethod
-    def _completion_text(completion: object | None) -> str:
-        """Recover the provider's exact visible response for audit logging."""
-
-        if completion is None:
-            return ""
-        try:
-            content = completion.choices[0].message.content
-        except Exception:
-            content = None
-        if isinstance(content, str):
-            return content
-        if isinstance(content, list):
-            parts: list[str] = []
-            for item in content:
-                if isinstance(item, dict):
-                    text = item.get("text") or ""
-                else:
-                    text = getattr(item, "text", "") or ""
-                if text:
-                    parts.append(str(text))
-            return "".join(parts)
-        return ""
-
-    @staticmethod
-    def _structured_attempts() -> int:
-        try:
-            return max(1, int(os.getenv("ROOT_LLM_STRUCTURED_ATTEMPTS", "5")))
-        except ValueError:
-            return 5
-
-    @staticmethod
-    def _structured_max_tokens() -> int:
-        try:
-            return max(
-                256,
-                int(os.getenv("ROOT_LLM_STRUCTURED_MAX_TOKENS", "2048")),
-            )
-        except ValueError:
-            return 2048
-
-    @staticmethod
-    def _is_openrouter(base_url: str) -> bool:
-        return "openrouter.ai" in base_url.lower()
-
-    @staticmethod
-    def _validate_structured_cache(
-        response_model: type,
-        response_text: str,
-        validation_context: dict[str, object] | None,
-    ) -> tuple[object, str]:
-        parsed = response_model.model_validate_json(
-            response_text,
-            strict=True,
-            context=validation_context,
-        )
-        canonical = QueryModelTool._canonical_structured_text(parsed)
-        return parsed, canonical
-
-    @staticmethod
-    def _canonical_structured_text(parsed: object) -> str:
-        canonicalizer = getattr(parsed, "canonical_json", None)
-        if callable(canonicalizer):
-            return str(canonicalizer())
-        return parsed.model_dump_json(by_alias=True, indent=2)
-
-    def _structured_llm_call(
-        self,
-        *,
-        api_base_env: str,
-        api_key_env: str,
-        model_env: str,
-        prompt: str,
-        response_model: type,
-        validation_context: dict[str, object] | None = None,
-        stream_callback: Callable[[str, str], None] | None = None,
-        print_chunks: bool = False,
-        role_name: str | None = None,
-        progress_message: str | None = None,
-        progress_callback: Callable[[dict[str, object]], None] | None = None,
-    ) -> dict[str, str]:
-        """Run one non-streaming, schema-constrained provider interaction."""
-
-        # Keep Instructor lazy so ordinary prose calls and lightweight test
-        # harnesses do not need to import its OpenAI/Pydantic integrations.
-        import instructor
-        from instructor import Mode
-        from instructor.core.exceptions import (
-            IncompleteOutputException,
-            InstructorRetryException,
-            ValidationError as InstructorValidationError,
-        )
-        from instructor.core.hooks import HookName, Hooks
-        from pydantic import ValidationError
-
-        base_url = os.getenv(api_base_env, "[ERROR] could not get base URL!")
-        api_key = os.getenv(api_key_env, "[ERROR] could not get API key!")
-        model = os.getenv(model_env, "[ERROR] could not identify model!")
-        if base_url and not base_url.rstrip("/").endswith("/v1"):
-            base_url = f"{base_url.rstrip('/')}/v1"
-
-        source = "remote" if api_base_env == "REMOTE_OPENAI_API_BASE" else "local"
-        role = role_name or self.name
-        temperature = 0.2
-        max_validation_attempts = self._structured_attempts()
-        max_completion_tokens = self._structured_max_tokens()
-        self.gloss_model = model
-        self._current_source = source
-        self._progress_callback = progress_callback or self._progress_callback
-
-        mode = (
-            Mode.OPENROUTER_STRUCTURED_OUTPUTS
-            if self._is_openrouter(base_url)
-            else Mode.JSON_SCHEMA
-        )
-        schema = response_model.model_json_schema()
-        schema_fingerprint = hashlib.sha256(
-            json.dumps(schema, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        ).hexdigest()
-        request_fingerprint = {
-            "structured_output": True,
-            "schema": schema_fingerprint,
-            "mode": str(mode.value),
-            "stream": False,
-            "strict": True,
-            "max_tokens": max_completion_tokens,
-        }
-        prompt_hash = make_prompt_hash(
-            system_prompt=self.system_prompt,
-            user_prompt=prompt,
-            role=role,
-            model=model,
-            temperature=temperature,
-            base_url=base_url,
-            request_fingerprint=request_fingerprint,
-        )
-        request_json = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": self.system_prompt},
-                {"role": "user", "content": prompt},
-            ],
-            "temperature": temperature,
-            "stream": False,
-            "strict": True,
-            "structured_mode": str(mode.value),
-            "response_schema": schema,
-            "max_validation_attempts": max_validation_attempts,
-            "max_tokens": max_completion_tokens,
-        }
-
-        call_started = time.monotonic()
-        progress_state: dict[str, object] = {
-            "state": "waiting for structured response",
-            "attempt": self._current_attempt or 1,
-            "max_attempts": self._remote_attempts if source == "remote" else 1,
-            "source": source,
-            "validation_attempt": 1,
-            "max_validation_attempts": max_validation_attempts,
-            "elapsed_seconds": 0.0,
-        }
-
-        def _snapshot() -> dict[str, object]:
-            return {
-                **progress_state,
-                "elapsed_seconds": max(0.0, time.monotonic() - call_started),
-            }
-
-        self._emit_progress_event(_snapshot())
-        self._start_heartbeat(state_provider=_snapshot)
-
-        job_id = None
-        if self._db and self._run_id:
-            use_cache = os.getenv("ROOT_LLM_DISABLE_CACHE", "").strip().lower() not in {
-                "1",
-                "true",
-                "yes",
-                "on",
-            }
-            cached = (
-                llm_job_try_cache(self._db, prompt_hash, run_id=self._run_id)
-                if use_cache
-                else None
-            )
-            if cached:
-                try:
-                    _, canonical = self._validate_structured_cache(
-                        response_model,
-                        cached["response_text"],
-                        validation_context,
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "Ignoring invalid structured-output cache entry for %s: %s",
-                        role,
-                        exc,
-                    )
-                    self._emit_progress_event(
-                        {
-                            **_snapshot(),
-                            "state": "ignored invalid structured cache",
-                            "warning": f"{type(exc).__name__}: {exc}",
-                        }
-                    )
-                else:
-                    try:
-                        job_id = llm_job_start(
-                            self._db,
-                            run_id=self._run_id,
-                            prompt_hash=prompt_hash,
-                            role=role,
-                            model=model,
-                            base_url=base_url,
-                            temperature=temperature,
-                            system_prompt=self.system_prompt,
-                            user_prompt=prompt,
-                            request_json=request_json,
-                        )
-                        llm_job_finish(
-                            self._db,
-                            job_id,
-                            response_text=cached["response_text"],
-                            status="cached",
-                        )
-                    except Exception:
-                        pass
-                    self._emit(
-                        print_chunks,
-                        stream_callback,
-                        role,
-                        f"{GRAY}{canonical}{RESET}",
-                    )
-                    self._emit_progress_event(
-                        {**_snapshot(), "state": "using cached structured response", "cached": True}
-                    )
-                    self._stop_heartbeat()
-                    return {"response_text": canonical, "gloss_model": model}
-
-            try:
-                job_id = llm_job_start(
-                    self._db,
-                    run_id=self._run_id,
-                    prompt_hash=prompt_hash,
-                    role=role,
-                    model=model,
-                    base_url=base_url,
-                    temperature=temperature,
-                    system_prompt=self.system_prompt,
-                    user_prompt=prompt,
-                    request_json=request_json,
-                )
-            except Exception:
-                job_id = None
-
-        if self.progress_style == "compact" and progress_message:
-            self._print_progress(progress_message, style="compact")
-
-        try:
-            client = OpenAI(
-                base_url=base_url,
-                api_key=api_key,
-                timeout=httpx.Timeout(
-                    self._read_timeout_seconds,
-                    read=self._read_timeout_seconds,
-                    write=10.0,
-                    connect=5.0,
-                ),
-            )
-            structured_client = instructor.from_openai(client, mode=mode)
-        except Exception as exc:
-            if self._db and job_id:
-                try:
-                    llm_job_finish(
-                        self._db,
-                        job_id,
-                        response_text="",
-                        status="failed",
-                        error=f"{type(exc).__name__}: {exc}",
-                    )
-                except Exception:
-                    pass
-            self._stop_heartbeat()
-            raise
-        hooks = Hooks()
-        validation_failure_count = 0
-
-        def _on_parse_error(exc: Exception) -> None:
-            nonlocal validation_failure_count
-            validation_failure_count += 1
-            progress_state["state"] = "structured validation failed; retrying"
-            progress_state["validation_attempt"] = min(
-                validation_failure_count + 1,
-                max_validation_attempts,
-            )
-            self._emit_progress_event(
-                {
-                    **_snapshot(),
-                    "warning": f"{type(exc).__name__}: {exc}",
-                }
-            )
-
-        hooks.on(HookName.PARSE_ERROR, _on_parse_error)
-        validation_retry = Retrying(
-            stop=stop_after_attempt(max_validation_attempts),
-            retry=retry_if_exception_type(
-                (
-                    ValidationError,
-                    json.JSONDecodeError,
-                    InstructorValidationError,
-                    IncompleteOutputException,
-                )
-            ),
-        )
-        completion = None
-        raw_response = ""
-        extra_kwargs: dict[str, object] = {}
-        if self._is_openrouter(base_url):
-            extra_kwargs["extra_body"] = {"provider": {"require_parameters": True}}
-
-        try:
-            parsed, completion = structured_client.chat.completions.create_with_completion(
-                response_model=response_model,
-                validation_context=validation_context,
-                strict=True,
-                max_retries=validation_retry,
-                hooks=hooks,
-                model=model,
-                messages=[
-                    {"role": "system", "content": self.system_prompt},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=temperature,
-                max_tokens=max_completion_tokens,
-                stream=False,
-                **extra_kwargs,
-            )
-            raw_response = self._completion_text(completion)
-            canonical = self._canonical_structured_text(parsed)
-            if self._db and job_id:
-                try:
-                    llm_job_finish(
-                        self._db,
-                        job_id,
-                        response_text=raw_response or canonical,
-                        status="ok",
-                    )
-                except Exception:
-                    pass
-            self._emit(
-                print_chunks,
-                stream_callback,
-                role,
-                f"{GRAY}{canonical}{RESET}",
-            )
-            self._emit_progress_event(
-                {
-                    **_snapshot(),
-                    "state": "structured response complete",
-                    "char_count": len(canonical),
-                }
-            )
-            return {"response_text": canonical, "gloss_model": model}
-        except InstructorRetryException as exc:
-            raw_response = self._completion_text(getattr(exc, "last_completion", None))
-            attempts = int(getattr(exc, "n_attempts", max_validation_attempts))
-            if self._db and job_id:
-                try:
-                    llm_job_finish(
-                        self._db,
-                        job_id,
-                        response_text=raw_response,
-                        status="failed",
-                        error=f"{type(exc).__name__}: {exc}",
-                    )
-                except Exception:
-                    pass
-            raise StructuredOutputExhausted(
-                source=source,
-                model=model,
-                attempts=attempts,
-                last_response=raw_response,
-                cause=exc,
-            ) from exc
-        except Exception as exc:
-            if self._db and job_id:
-                try:
-                    llm_job_finish(
-                        self._db,
-                        job_id,
-                        response_text=raw_response,
-                        status="failed",
-                        error=f"{type(exc).__name__}: {exc}",
-                    )
-                except Exception:
-                    pass
-            raise
-        finally:
-            self._stop_heartbeat()
-
-    def _run_structured_endpoint_with_policy(
-        self,
-        *,
-        api_base_env: str,
-        api_key_env: str,
-        model_env: str,
-        prompt: str,
-        response_model: type,
-        validation_context: dict[str, object] | None = None,
-        stream_callback: Callable[[str, str], None] | None = None,
-        print_chunks: bool = False,
-        role_name: str | None = None,
-        progress_message: str | None = None,
-        progress_callback: Callable[[dict[str, object]], None] | None = None,
-    ) -> dict[str, str]:
-        """Retry provider transport errors without multiplying schema retries."""
-
-        source = "remote" if api_base_env == "REMOTE_OPENAI_API_BASE" else "local"
-        transport_attempts = self._remote_attempts if source == "remote" else 1
-        last_exc: Exception | None = None
-        for attempt in range(1, transport_attempts + 1):
-            self._current_attempt = attempt
-            self._current_source = source
-            try:
-                return self._structured_llm_call(
-                    api_base_env=api_base_env,
-                    api_key_env=api_key_env,
-                    model_env=model_env,
-                    prompt=prompt,
-                    response_model=response_model,
-                    validation_context=validation_context,
-                    stream_callback=stream_callback,
-                    print_chunks=print_chunks,
-                    role_name=role_name,
-                    progress_message=progress_message,
-                    progress_callback=progress_callback,
-                )
-            except StructuredOutputExhausted:
-                raise
-            except Exception as exc:
-                last_exc = exc
-                if self._is_non_retryable_remote_error(exc) or attempt >= transport_attempts:
-                    break
-                delay = self._remote_retry_delay_seconds(attempt)
-                self._emit_progress_event(
-                    {
-                        "state": f"retrying after {source} transport failure",
-                        "attempt": attempt,
-                        "max_attempts": transport_attempts,
-                        "source": source,
-                        "warning": f"{type(exc).__name__}: {exc}",
-                        "retry_delay_seconds": delay,
-                    }
-                )
-                self._print_connection_retry(exc)
-                time.sleep(delay)
-        assert last_exc is not None
-        raise last_exc
-
-    def _run_structured(
-        self,
-        *,
-        prompt: str,
-        response_model: type,
-        validation_context: dict[str, object] | None = None,
-        stream_callback: Callable[[str, str], None] | None = None,
-        print_chunks: bool = False,
-        role_name: str | None = None,
-        progress_message: str | None = None,
-        progress_callback: Callable[[dict[str, object]], None] | None = None,
-    ) -> dict[str, str]:
-        """Run strict structured output remotely, with the same strict local fallback."""
-
-        self._progress_callback = progress_callback
-        try:
-            if self._use_remote:
-                try:
-                    return self._run_structured_endpoint_with_policy(
-                        api_base_env="REMOTE_OPENAI_API_BASE",
-                        api_key_env="REMOTE_OPENAI_API_KEY",
-                        model_env="REMOTE_MODEL_NAME",
-                        prompt=prompt,
-                        response_model=response_model,
-                        validation_context=validation_context,
-                        stream_callback=stream_callback,
-                        print_chunks=print_chunks,
-                        role_name=role_name,
-                        progress_message=progress_message,
-                        progress_callback=progress_callback,
-                    )
-                except Exception as exc:
-                    if not self._local_fallback_enabled:
-                        if isinstance(exc, StructuredOutputExhausted):
-                            raise
-                        raise StructuredOutputExhausted(
-                            source="remote",
-                            model=os.getenv(
-                                "REMOTE_MODEL_NAME",
-                                "[ERROR] could not identify model!",
-                            ),
-                            attempts=0,
-                            cause=exc,
-                        ) from exc
-                    logger.warning(
-                        "Remote structured LLM call failed; attempting strict local fallback: %s",
-                        exc,
-                    )
-                    self._emit_progress_event(
-                        {
-                            "state": "falling back to local structured model",
-                            "attempt": self._current_attempt or 1,
-                            "max_attempts": self._remote_attempts,
-                            "source": "remote",
-                            "warning": f"{type(exc).__name__}: {exc}",
-                        }
-                    )
-                    self._print_connection_retry(exc)
-                    self._print_fallback_notice()
-            try:
-                return self._run_structured_endpoint_with_policy(
-                    api_base_env="LOCAL_OPENAI_API_BASE",
-                    api_key_env="LOCAL_OPENAI_API_KEY",
-                    model_env="LOCAL_MODEL_NAME",
-                    prompt=prompt,
-                    response_model=response_model,
-                    validation_context=validation_context,
-                    stream_callback=stream_callback,
-                    print_chunks=print_chunks,
-                    role_name=role_name,
-                    progress_message=progress_message,
-                    progress_callback=progress_callback,
-                )
-            except StructuredOutputExhausted:
-                raise
-            except Exception as exc:
-                raise StructuredOutputExhausted(
-                    source="local",
-                    model=os.getenv(
-                        "LOCAL_MODEL_NAME", "[ERROR] could not identify model!"
-                    ),
-                    attempts=0,
-                    cause=exc,
-                ) from exc
-        finally:
-            self._stop_heartbeat()
-            self._progress_callback = None
 
     def _try_remote_once(
         self,

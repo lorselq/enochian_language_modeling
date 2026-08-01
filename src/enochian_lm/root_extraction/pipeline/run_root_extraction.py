@@ -16,9 +16,6 @@ from enochian_lm.root_extraction.tools.debate_engine import debate_ngram
 from enochian_lm.root_extraction.tools.solo_analysis_engine import (
     solo_agent_ngram_analysis,
 )
-from enochian_lm.root_extraction.tools.structured_errors import (
-    StructuredOutputExhausted,
-)
 from enochian_lm.common.config import get_config_paths
 from enochian_lm.root_extraction.utils.semantic_search import (
     find_semantically_similar_words,
@@ -630,14 +627,16 @@ class RootExtractionCrew:
         return True
 
     def _extract_evaluation(self, s: str) -> str | None:
+        # 1) Try strict JSON first
         try:
             obj = json.loads(s)
-        except (json.JSONDecodeError, TypeError):
-            return None
-        if not isinstance(obj, dict):
-            return None
-        evaluation = obj.get("EVALUATION")
-        return evaluation if evaluation in {"accepted", "rejected"} else None
+            return obj.get("EVALUATION") or obj.get("evaluation")
+        except json.JSONDecodeError:
+            pass
+
+        # 2) Fallback: pull it directly from text (case-insensitive)
+        m = re.search(r'"(?i:evaluation)"\s*:\s*"([^"]+)"', s)
+        return m.group(1) if m else None
 
     def stream_ngrams_from_sqlite(self, min_freq=2):
         cursor = self.ngram_db.cursor()
@@ -1357,8 +1356,6 @@ class RootExtractionCrew:
                 root_token,
                 queue_cycle=current_cycle,
             )
-            root_structured_output_failed = False
-            structured_failure_skip_recorded = False
             if completed_cluster_checkpoints:
                 stream_text(
                     f"[↺] Found {len(completed_cluster_checkpoints)} durable "
@@ -1697,45 +1694,19 @@ class RootExtractionCrew:
                 prevaluate = self.prejudge_cluster(stats)
 
                 if prevaluate["needs_llm"]:
-                    try:
-                        evaluated = self.evaluate_ngram(
-                            root_token,
-                            cluster=merged_cluster,
-                            cohesion_score=cohesion_score,
-                            semantic_hits=semantic_hits,
-                            semantic_coverage=semantic_coverage,
-                            stream_callback=stream_callback,
-                            stats_summary=stats_summary,
-                            sem_count=sem_count,
-                            idx_count=idx_count,
-                            overlap_count=overlap_count,
-                            style=style,
-                        )
-                    except StructuredOutputExhausted as exc:
-                        root_structured_output_failed = True
-                        if not structured_failure_skip_recorded:
-                            self._insert_skip(
-                                root_token,
-                                reason_code="GLOSSATOR_STRUCTURED_OUTPUT_EXHAUSTED",
-                                sem_count=sem_count,
-                                idx_count=idx_count,
-                                overlap_count=overlap_count,
-                                cluster_index=None,
-                            )
-                            structured_failure_skip_recorded = True
-                        logger.error(
-                            "Structured gloss failed for %s cluster %d: %s",
-                            root_token.upper(),
-                            cluster_id + 1,
-                            exc,
-                        )
-                        stream_text(
-                            f"[⚠️] Strict JSON generation was exhausted for "
-                            f"{GOLD}{root_token.upper()}{RESET} cluster "
-                            f"#{cluster_id + 1}. No cluster row was saved; this "
-                            "root remains incomplete and will be retried on resume.\n\n"
-                        )
-                        continue
+                    evaluated = self.evaluate_ngram(
+                        root_token,
+                        cluster=merged_cluster,
+                        cohesion_score=cohesion_score,
+                        semantic_hits=semantic_hits,
+                        semantic_coverage=semantic_coverage,
+                        stream_callback=stream_callback,
+                        stats_summary=stats_summary,
+                        sem_count=sem_count,
+                        idx_count=idx_count,
+                        overlap_count=overlap_count,
+                        style=style,
+                    )
                     evaluated["overlap_count"] = len(overlap)
                     evaluated["cluster_size"] = len(merged_cluster)
 
@@ -1752,16 +1723,27 @@ class RootExtractionCrew:
                     archivist_str = str(archivist_val) if archivist_val else ""
                     glossator_val = evaluated.get("Glossator")
                     glossator_str = str(glossator_val) if glossator_val else ""
-                    evaluation = self._extract_evaluation(glossator_str)
-                    verdict = evaluation == "accepted"
-                    save_log(
-                        archivist_str,
-                        label=root_token,
-                        cluster_number=str(cluster_id + 1),
-                        cluster_total=str(len(clusters)),
-                        accepted=verdict,
-                        style=style,
-                    )
+                    if style == "debate":
+                        save_log(
+                            archivist_str,
+                            label=root_token,
+                            cluster_number=str(cluster_id + 1),
+                            cluster_total=str(len(clusters)),
+                            accepted=len(glossator_str) > 0,
+                            style=style,
+                        )
+                    elif style == "solo":
+                        txt = self._extract_evaluation(glossator_str.strip().lower())
+                        print(f"\n\n[Debug] Just so you know: {txt}\n\n")
+                        verdict = "accept" in txt.lower() if txt else False
+                        save_log(
+                            archivist_str,
+                            label=root_token,
+                            cluster_number=str(cluster_id + 1),
+                            cluster_total=str(len(clusters)),
+                            accepted=verdict,
+                            style=style,
+                        )
 
                     def _to_text(x, sep="\n\n========\n\n"):
                         if x is None:
@@ -1787,6 +1769,7 @@ class RootExtractionCrew:
                     residual_word_details: list[dict[str, object]] = []
 
                     # 2) insert cluster and llm records into sqlite
+                    xstr = lambda s: str(s).lower() or ""
                     eval_raw_output = evaluated.get("raw_output")
                     eval_raw = (
                         eval_raw_output if isinstance(eval_raw_output, dict) else {}
@@ -1853,7 +1836,12 @@ class RootExtractionCrew:
                                 _to_text(evaluated.get("Glossator"))
                                 or _to_text(eval_raw.get("Glossator")),
                                 # verdict
-                                str(verdict),
+                                str(
+                                    "accepted"
+                                    in xstr(_to_text(evaluated.get("Glossator")))
+                                    or "accepted"
+                                    in xstr(_to_text(eval_raw.get("Glossator")))
+                                ),
                                 cohesion_score,
                                 semantic_coverage,
                                 clustering_meta_json,
@@ -1903,7 +1891,12 @@ class RootExtractionCrew:
                                 _to_text(evaluated.get("Glossator_Prompt"))
                                 or _to_text(eval_raw.get("Glossator_Prompt")),
                                 # verdict
-                                str(verdict),
+                                str(
+                                    "accepted"
+                                    in xstr(_to_text(evaluated.get("Glossator")))
+                                    or "accepted"
+                                    in xstr(_to_text(eval_raw.get("Glossator")))
+                                ),
                                 _to_text(evaluated.get("Glossator"))
                                 or _to_text(eval_raw.get("Glossator")),
                                 cohesion_score,
@@ -2088,14 +2081,8 @@ class RootExtractionCrew:
                     )
                     self.new_definitions_db.commit()
 
-            if root_structured_output_failed:
-                stream_text(
-                    f"[↺] Leaving {GOLD}{root_token.upper()}{RESET} incomplete "
-                    "because at least one strict gloss could not be generated.\n"
-                )
-            else:
-                self._mark_root_complete(root_token)
-                self._record_preanalysis_consumed(root_token)
+            self._mark_root_complete(root_token)
+            self._record_preanalysis_consumed(root_token)
             seen_words += 1
 
             # consolidate definitions into synth_defs

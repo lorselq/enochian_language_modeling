@@ -5,21 +5,16 @@ import hashlib, json, datetime, sqlite3
 def _sha256(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
-def make_prompt_hash(*, system_prompt: str, user_prompt: str, role: str, model: str,
-                     temperature: float, base_url: str,
-                     request_fingerprint: object | None = None) -> str:
+def make_prompt_hash(*, system_prompt: str, user_prompt: str, role: str, model: str, temperature: float, base_url: str) -> str:
     # Normalize to keep hashes stable
-    payload = {
+    blob = json.dumps({
         "system": system_prompt,
         "user": user_prompt,
         "role": role,
         "model": model,
         "temperature": round(float(temperature), 3),
         "base_url": base_url,
-    }
-    if request_fingerprint is not None:
-        payload["request_fingerprint"] = request_fingerprint
-    blob = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    }, sort_keys=True, ensure_ascii=False)
     return _sha256(blob)
 
 def llm_job_try_cache(conn: sqlite3.Connection, prompt_hash: str, run_id: str | None = None) -> dict | None:

@@ -56,15 +56,9 @@ class _CapturingQueryModelTool:
 
         self.calls.append({"system_prompt": self.system_prompt, "prompt": prompt})
         return {
-            "response_text": '{"ROOT":"IO","EVALUATION":"accepted","DEFINITION":"manifested distress"}',
+            "response_text": '{"ROOT":"SA","EVALUATION":"accepted","DEFINITION":"to gather"}',
             "gloss_model": "test-model",
         }
-
-    def _run_structured(self, *, prompt: str, **kwargs) -> dict[str, str]:
-        """Expose the structured-call surface used by regular root glossing."""
-
-        return self._run(prompt, **kwargs)
-
 
 def _install_lightweight_stubs() -> None:
     """Install import stubs for optional prompt-engine dependencies.
@@ -130,86 +124,93 @@ PROMPT_FILES = [
 ]
 
 
-def _ohio_candidate() -> dict[str, object]:
-    """Return an OHIO candidate that exposes the valence-laundering failure.
+def _neutral_candidate() -> dict[str, object]:
+    """Return a neutral candidate that exposes prompt-supplied readings.
 
-    Why: the original prompt tended to flatten OHIO = woe into generic state
-    language.
-    How: provide the same kind of dictionary/citation evidence seen in the DB.
-    Responsibility: make rendered prompts carry a forceful hardship example.
+    Why: static gloss examples can bias analyses even when absent from INPUT.
+    How: provide a candidate whose evidence contains none of the old precedent's
+    terminology.
+    Responsibility: distinguish evidence copied from INPUT from prompt leakage.
     """
 
     return {
-        "word": "OHIO",
-        "normalized": "ohio",
-        "definition": "woe",
-        "enhanced_definition": "woe. usage: `woe, woe...yea, woe be to the earth.`",
+        "word": "SAVA",
+        "normalized": "sava",
+        "definition": "to gather",
+        "enhanced_definition": "to gather. usage: `gather the prepared things.`",
         "fasttext": 0.91,
         "semantic": 0.84,
         "tier": "Very strong connection",
     }
 
 
-def _assert_opinionated_prompt(prompt: str) -> None:
-    """Assert that rendered prompt text preserves concrete evidence valence.
+def _assert_evidence_bound_prompt(prompt: str) -> None:
+    """Assert that rendered prompt text does not seed a candidate meaning.
 
-    Why: the regression is prompt wording that over-abstracts difficult glosses.
-    How: check for the new style directive and field-level anti-laundering text.
-    Responsibility: keep future prompt edits from reintroducing bland glosses.
+    Why: the regression is a named precedent and its stock glosses appearing in
+    unrelated analyses.
+    How: check the new policy and exclude every distinctive old prompt phrase.
+    Responsibility: make INPUT the sole source of semantic candidates.
     """
 
-    assert "OPINIONATED GLOSS STYLE" in prompt
-    assert "preserve negative, painful, judgmental, affective, or hardship valence" in prompt
-    assert "woe-manifestation" in prompt
-    assert 'bare phrases like "state of being"' in prompt
-    assert "concrete effect of IO on OHIO" in prompt
-    assert "valence-bearing lemmas" in prompt
+    assert "EVIDENCE-BOUND GLOSS STYLE" in prompt
+    assert "Derive every semantic term from the supplied INPUT" in prompt
+    assert "must not supply or privilege a possible reading" in prompt
+    assert "Do not import a named precedent or stock gloss" in prompt
+    assert "concrete effect of SA on SAVA" in prompt
+    assert "INPUT-supported" in prompt
+    assert "OHIO" not in prompt
+    assert "woe-manifestation" not in prompt
+    assert "manifested distress" not in prompt
+    assert "vocalized judgment" not in prompt
+    assert "suffered condition" not in prompt
+    assert "MARINE" not in prompt
+    assert "ABLOV" not in prompt
     assert "no negatives" not in prompt
     assert "non-negative definition" not in prompt
 
 
-def test_solo_residual_prompt_preserves_hardship_valence() -> None:
-    """Render the residual solo prompt and verify the new gloss policy.
+def test_solo_residual_prompt_uses_only_input_for_semantic_candidates() -> None:
+    """Render the residual solo prompt and verify the evidence-bound policy.
 
-    Why: residual solo analysis is the path most likely to analyze OHIO-style
-    leftover fragments.
+    Why: residual analysis must not inherit a reading from a prior named case.
     How: run the real prompt assembly with fake model tooling and inspect the
     persisted Glossator_Prompt.
-    Responsibility: ensure the prompt asks for concrete, opinionated glosses.
+    Responsibility: ensure the prompt asks for concrete, evidence-led glosses.
     """
 
     _CapturingQueryModelTool.calls.clear()
     result = solo_semantic_subtraction(
-        root="IO",
-        candidates=[_ohio_candidate()],
-        stats_summary="OHIO appears as woe with strong semantic support.",
+        root="SA",
+        candidates=[_neutral_candidate()],
+        stats_summary="SAVA has strong morphological and semantic support.",
         use_remote=False,
     )
 
-    _assert_opinionated_prompt(str(result["Glossator_Prompt"]))
+    _assert_evidence_bound_prompt(str(result["Glossator_Prompt"]))
 
 
-def test_classic_solo_prompt_preserves_hardship_valence() -> None:
+def test_classic_solo_prompt_uses_only_input_for_semantic_candidates() -> None:
     """Render the classic solo prompt and verify matching gloss policy.
 
     Why: classic solo and residual solo should not diverge in definition style.
     How: run the real classic solo prompt assembly with fake model tooling.
-    Responsibility: keep non-residual solo glosses concrete and evidence-led.
+    Responsibility: keep non-residual solo glosses concrete and evidence-bound.
     """
 
     _CapturingQueryModelTool.calls.clear()
     result = solo_agent_ngram_analysis(
-        root="IO",
-        candidates=[_ohio_candidate()],
-        stats_summary="OHIO appears as woe with strong semantic support.",
+        root="SA",
+        candidates=[_neutral_candidate()],
+        stats_summary="SAVA has strong morphological and semantic support.",
         use_remote=False,
     )
 
-    _assert_opinionated_prompt(str(result["Glossator_Prompt"]))
+    _assert_evidence_bound_prompt(str(result["Glossator_Prompt"]))
 
 
-def test_debate_prompt_files_include_opinionated_gloss_policy() -> None:
-    """Verify active debate prompt files carry the same direct directive.
+def test_debate_prompt_files_include_evidence_bound_gloss_policy() -> None:
+    """Verify active debate prompt files carry the same evidence-bound rule.
 
     Why: debate prompts are expensive to render fully, but the source strings are
     the prompt contract the engines pass to the model.
@@ -219,18 +220,23 @@ def test_debate_prompt_files_include_opinionated_gloss_policy() -> None:
 
     for file_name in ("debate_engine.py", "debate_semantic_subtraction_engine.py"):
         source = (TOOLS_ROOT / file_name).read_text()
-        assert "OPINIONATED GLOSS STYLE" in source
-        assert "OHIO = woe" in source
-        assert "woe-manifestation" in source
-        assert "valence-bearing lemmas" in source
+        assert "EVIDENCE-BOUND GLOSS STYLE" in source
+        assert "must not supply or privilege a possible reading" in source
+        assert "INPUT-supported" in source
+        assert "value derived only from INPUT evidence" in source
+        assert "OHIO =" not in source
+        assert "OHIO-style" not in source
+        assert "woe-manifestation" not in source
+        assert '"ROOT": "MARINE"' not in source
+        assert '"ROOT": "ABLOV"' not in source
 
 
-def test_regular_debate_final_glossator_uses_shared_structured_schema() -> None:
+def test_regular_debate_final_glossator_uses_streamed_model_call() -> None:
     source = (TOOLS_ROOT / "debate_engine.py").read_text()
 
-    assert "gloss_dict = agent_tool._run_structured(" in source
-    assert "response_model=RootGlossGeneration" in source
-    assert 'validation_context={"expected_root": root.upper()}' in source
+    assert "gloss_dict = agent_tool._run(" in source
+    assert "_run_structured(" not in source
+    assert "RootGlossGeneration" not in source
 
 
 def test_active_prompt_files_do_not_use_old_negative_suppression() -> None:

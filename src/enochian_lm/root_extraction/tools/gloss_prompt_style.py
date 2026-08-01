@@ -1,10 +1,11 @@
 # FILE FOR ARCHIVAL PURPOSES ONLY
-"""Shared prompt wording for concrete root glosses.
+"""Shared prompt wording for evidence-bound root glosses.
 
 The root extraction engines build several prompt variants, but they all write
 into the same persisted gloss schema. This module centralizes the wording that
-keeps definitions concrete and evidence-valenced so solo and debate modes do
-not drift into generic abstractions for hard evidence such as OHIO = woe.
+keeps definitions concrete and evidence-bound so solo and debate modes do not
+drift into generic abstractions or acquire semantic suggestions from the prompt
+itself.
 """
 
 from __future__ import annotations
@@ -12,10 +13,10 @@ from __future__ import annotations
 import textwrap
 
 
-OPINIONATED_GLOSS_STYLE_MARKER = "OPINIONATED GLOSS STYLE"
+EVIDENCE_BOUND_GLOSS_STYLE_MARKER = "EVIDENCE-BOUND GLOSS STYLE"
 
 
-def opinionated_gloss_style_directive() -> str:
+def evidence_bound_gloss_style_directive() -> str:
     """Return the shared glossing policy used by solo and debate prompts.
 
     Why: root glosses are downstream evidence for translation and residual
@@ -23,27 +24,25 @@ def opinionated_gloss_style_directive() -> str:
     later systems to work with.
     How: each engine injects this block near the task or gloss schema, where it
     can steer DEFINITION, SEMANTIC_CORE, CONTRIBUTION, examples, and evidence.
-    Responsibility: preserve affective or hardship valence when the provided
-    internal evidence actually carries it, without changing the JSON schema.
+    Responsibility: preserve all distinctions carried by the provided internal
+    evidence without suggesting a candidate meaning or changing the schema.
     """
 
     return textwrap.dedent(
         f"""
-        {OPINIONATED_GLOSS_STYLE_MARKER}
-        - Write affirmative dictionary-style glosses, but preserve negative,
-          painful, judgmental, affective, or hardship valence when the evidence
-          carries it.
-        - Do not launder evidence into generic abstractions. If a source sense
-          is "woe", "suffering", "distress", "judgment", "curse", or another
-          forceful condition, keep that force visible in DEFINITION,
+        {EVIDENCE_BOUND_GLOSS_STYLE_MARKER}
+        - Derive every semantic term from the supplied INPUT. Instructions,
+          schema labels, and formatting examples are not evidence and must not
+          supply or privilege a possible reading.
+        - Write affirmative dictionary-style glosses while retaining the
+          evidence's concrete distinctions, including polarity, intensity,
+          agency, affectedness, and affect when they are present.
+        - Do not replace a specific attested sense with a broader abstraction
+          unless the INPUT supports that abstraction and the attested
+          distinctions remain explicit.
+        - Apply this evidence-bound rule independently to DEFINITION,
           SEMANTIC_CORE, CONTRIBUTION, EXAMPLE, DECODING_GUIDE, and EVIDENCE.
-        - Abstractions such as "state", "condition", "presence", "existence",
-          or "manifestation" are allowed only when paired with the concrete
-          force they carry, such as "manifested distress", "afflicted
-          condition", or "judgment-laden proclamation".
-        - For OHIO-style evidence, prefer concrete readings like distress,
-          affliction, woe-manifestation, vocalized judgment, or suffered
-          condition over bare phrases like "state of being".
+          Do not import a named precedent or stock gloss from another analysis.
         """
     ).strip()
 
@@ -70,24 +69,24 @@ def glossator_system_prompt() -> str:
         "(1-2 lines), but maximally informative. You must not reference "
         "English or natural-language etymology. Write in an academic tone, as "
         "if submitting this to a linguistic corpus project.\n\n"
-        f"{opinionated_gloss_style_directive()}"
+        f"{evidence_bound_gloss_style_directive()}"
     )
 
 
 def definition_instruction() -> str:
     """Return schema wording for the DEFINITION field.
 
-    Why: the old "no negatives" phrase discouraged preserving negative
-    evidence, which erased meanings like woe or suffering.
+    Why: the old wording could suppress marked evidence or inject a preferred
+    reading.
     How: prompt templates use this instruction as the DEFINITION placeholder.
     Responsibility: ask for affirmative, concrete prose while preserving
     evidence-backed valence.
     """
 
     return (
-        "1-3 sentences of core semantics; use affirmative dictionary-style "
-        "phrasing, but preserve evidence-backed hardship, distress, judgment, "
-        "or affective force; avoid vague abstractions by themselves"
+        "1-3 sentences of core semantics; use only meanings supported by "
+        "INPUT; preserve its specificity, polarity, and intensity; do not "
+        "broaden a concrete sense without evidence"
     )
 
 
@@ -100,8 +99,8 @@ def example_instruction() -> str:
     """
 
     return (
-        "give 1-3 short English examples that show the concrete force of the "
-        "gloss, including hardship or judgment when the evidence supports it"
+        "give 1-3 short English examples that instantiate the accepted gloss "
+        "without adding semantic content absent from INPUT"
     )
 
 
@@ -115,8 +114,8 @@ def decoding_guide_instruction() -> str:
     """
 
     return (
-        "concrete rules to resolve compound words, <=25 words; name the "
-        "semantic force the root adds, not only an abstract category"
+        "concrete rules to resolve compound words, <=25 words; state only the "
+        "root contribution supported by INPUT"
     )
 
 
@@ -131,9 +130,9 @@ def semantic_core_instruction(root: str) -> str:
 
     root_name = root.upper()
     return (
-        "up to three concrete nouns or gerunds that capture the semantic force "
-        f"of {root_name}; pair abstractions like state/presence with the "
-        "specific affect, judgment, hardship, or action when present"
+        "up to three concrete nouns or gerunds for the meaning of "
+        f"{root_name}, each grounded in INPUT; do not use an instruction "
+        "example or an imported precedent as evidence"
     )
 
 
@@ -148,9 +147,8 @@ def contribution_instruction(root: str) -> str:
 
     root_name = root.upper()
     return (
-        f"concrete lemmas describing what {root_name} contributes, including "
-        "valence-bearing lemmas when supported, accompanied by semantic "
-        "composition ratings"
+        f"concrete, INPUT-supported lemmas describing what {root_name} "
+        "contributes, accompanied by semantic composition ratings"
     )
 
 
@@ -160,16 +158,16 @@ def evidence_effect_instruction(root: str, word: str) -> str:
     Why: evidence rows should explain how a root changes a host word rather
     than repeat that it has an "effect".
     How: candidate evidence templates use this value for each attested word.
-    Responsibility: make the LLM name concrete semantic contribution, including
-    negative or affective force when the host sense has it.
+    Responsibility: make the LLM name a concrete semantic contribution without
+    supplying a candidate contribution in the instruction.
     """
 
     root_name = root.upper()
     word_name = word.upper() if word != "<word>" else word
     return (
-        f"concrete effect of {root_name} on {word_name}; preserve hardship, "
-        "distress, judgment, affective force, or other valence if the host "
-        "sense shows it"
+        f"concrete effect of {root_name} on {word_name}; infer it only from "
+        "this item's sense and other INPUT evidence, preserving all supported "
+        "semantic distinctions"
     )
 
 
@@ -179,13 +177,14 @@ def evidence_note_instruction(root: str, word: str) -> str:
     Why: note.note is the place where humans can audit whether a gloss follows
     the actual host meaning.
     How: candidate evidence templates use this wording for each attested word.
-    Responsibility: prevent abstraction-only explanations for concrete senses.
+    Responsibility: prevent both unsupported abstraction and prompt-seeded
+    explanations.
     """
 
     root_name = root.upper()
     word_name = word.upper() if word != "<word>" else word
     return (
-        f"break down how {root_name} contributes to {word_name}; do not reduce "
-        "woe, suffering, judgment, or other concrete force to a bare state or "
-        "condition"
+        f"break down how {root_name} contributes to {word_name} using only "
+        "INPUT evidence; do not add a reading supplied by instructions or an "
+        "unrelated precedent"
     )

@@ -161,14 +161,14 @@ def solo_semantic_subtraction(
                         "loc": "dict/corpus",
                         "note": {
                             "role": 'must be one of: "prefix", "suffix", "free", "infix" (choose exactly one)',
-                            "effect": f"concrete effect of {root.upper()} on {word}; preserve hardship, distress, judgment, affective force, or other valence if the host sense shows it",
+                            "effect": f"concrete effect of {root.upper()} on {word}; infer it only from this item's sense and other INPUT evidence, preserving all supported semantic distinctions",
                             "sense_alignment": (
                                 "cosine-ish semantic alignment between the sense of "
                                 f"{word} and {root.upper()}'s proposed semantics"
                             ),
                             "confidence": "must be a float between 0.0 and 1.0 (e.g., 0.75, 0.92)",
                             "note": (
-                                f"break down how {root.upper()} contributes to the sense of {word}; do not reduce woe, suffering, judgment, or other concrete force to a bare state or condition"
+                                f"break down how {root.upper()} contributes to the sense of {word} using only INPUT evidence; do not add a reading supplied by instructions or an unrelated precedent"
                             ),
                         },
                     },
@@ -413,13 +413,13 @@ def solo_semantic_subtraction(
             "loc": "dict/corpus",
             "note": {
                 "role": 'must be one of: "prefix", "suffix", "free", "infix" (choose exactly one)',
-                "effect": f"concrete effect of {root.upper()} on <word>; preserve hardship, distress, judgment, affective force, or other valence if the host sense shows it",
+                "effect": f"concrete effect of {root.upper()} on <word>; infer it only from this item's sense and other INPUT evidence, preserving all supported semantic distinctions",
                 "sense_alignment": (
                     "cosine-ish semantic alignment between the sense of <word> and "
                     f"{root.upper()}'s proposed semantics"
                 ),
                 "confidence": "must be a float between 0.0 and 1.0 (e.g., 0.75, 0.92)",
-                "note": f"break down how {root.upper()} contributes to the sense of <word>; do not reduce woe, suffering, judgment, or other concrete force to a bare state or condition",
+                "note": f"break down how {root.upper()} contributes to the sense of <word> using only INPUT evidence; do not add a reading supplied by instructions or an unrelated precedent",
             },
         },
         ensure_ascii=False,
@@ -433,12 +433,12 @@ def solo_semantic_subtraction(
           "ROOT": "{root.upper()}",
           "EVALUATION": "{residual_circumstance}",
           "REASON": "1-3 sentences explaining the reason for the evaluation selected",
-          "DEFINITION": "1-3 sentences of core semantics; use affirmative dictionary-style phrasing, but preserve evidence-backed hardship, distress, judgment, or affective force; avoid vague abstractions by themselves",
-          "EXAMPLE": "give 1-3 short English examples that show the concrete force of the gloss, including hardship or judgment when the evidence supports it",
-          "DECODING_GUIDE": "concrete rules to resolve compound words, <=25 words; name the semantic force the root adds, not only an abstract category",
-          "SEMANTIC_CORE": ["up to three concrete nouns or gerunds that capture the semantic force of the root {root.upper()}; pair abstractions like state/presence with the specific affect, judgment, hardship, or action when present"],
-          "NEGATIVE_CONTRAST": ["max 4 phrases (e.g., 'non-temporal', 'non-agentive')"],
-          "CONTRIBUTION": {{"concrete lemmas describing what {root.upper()} contributes, including valence-bearing lemmas when supported": 0.0}},
+          "DEFINITION": "1-3 sentences of core semantics; use only meanings supported by INPUT; preserve its specificity, polarity, and intensity; do not broaden a concrete sense without evidence",
+          "EXAMPLE": "give 1-3 short English examples that instantiate the accepted gloss without adding semantic content absent from INPUT",
+          "DECODING_GUIDE": "concrete rules to resolve compound words, <=25 words; state only the root contribution supported by INPUT",
+          "SEMANTIC_CORE": ["up to three concrete nouns or gerunds for the meaning of {root.upper()}, each grounded in INPUT; do not use an instruction example or an imported precedent as evidence"],
+          "NEGATIVE_CONTRAST": ["max 4 contrast phrases supported by INPUT"],
+          "CONTRIBUTION": {{"concrete, INPUT-supported lemma describing what {root.upper()} contributes": 0.0}},
           "POS_BIAS": {{"nounness": 0.0, "modifier": 0.0, "verbness": 0.0}},
           "ATTACHMENT": {{
             "prefix": {{"prob": 0.0}},
@@ -470,87 +470,8 @@ def solo_semantic_subtraction(
         """
     ).strip()
 
-    # === ABLOV / SUBABLOV EXAMPLE ===
-    example_output = textwrap.dedent(
-        """
-        {
-          "ROOT": "ABLOV",
-          "EVALUATION": "accepted",
-          "REASON": "The root 'ABLOV' consistently appears in words describing affective or emotional states with coherent, aligned semantics.",
-          "DEFINITION": "Open, expressive affection or heartfelt emotional presence that radiates outward toward others.",
-          "EXAMPLE": [
-            "Their ablov toward one another was obvious to everyone in the room.",
-            "She carried an ablov for her community that shaped every decision she made."
-          ],
-          "DECODING_GUIDE": "Treat ABLOV as the core 'felt affection / emotional presence'. Affixes modulate where that affection sits (underneath, beyond, intensified) or how it manifests.",
-          "SEMANTIC_CORE": ["affection", "emotional-presence", "warmth"],
-          "NEGATIVE_CONTRAST": ["apathy", "emotional-withdrawal", "indifference", "coldness"],
-          "CONTRIBUTION": {
-            "affection": 0.95,
-            "warmth": 0.9,
-            "emotional-presence": 0.85,
-            "expression": 0.75
-          },
-          "POS_BIAS": {
-            "nounness": 0.9,
-            "modifier": 0.4,
-            "verbness": 0.2
-          },
-          "ATTACHMENT": {
-            "prefix": {
-              "prob": 0.7
-            },
-            "suffix": {
-              "prob": 0.6
-            },
-            "free": {
-              "prob": 0.3
-            },
-            "productivity": 0.7,
-            "exceptions": [
-              "Some idiomatic ABLOV-like forms behave more like full clauses than simple modifiers."
-            ]
-          },
-          "RESIDUAL_IMPACT": {
-            "coverage_gain_mean": 0.75,
-            "residual_drop_mean": 0.2,
-            "n_examples": 3
-          },
-          "SEMANTIC_SUBTRACTION": {
-            "residual_gloss": "core affective force",
-            "subtraction_explanation": "If SUBABLOV - SUB isolates ABLOV-like affective semantics, the residual encodes the emotional core.",
-            "evidence": [
-              "SUBABLOV - SUB = ABLOV-like emotional remainder"
-            ],
-            "confidence": 0.84
-          },
-          "EVIDENCE": [
-            {
-              "word": "SUBABLOV",
-              "sense": "The underlying layers of emotion beneath an ABLOV-like outward expression.",
-              "loc": "dict/corpus",
-              "note": {
-                "role": "prefix",
-                "effect": "SUB- highlights what lies underneath or beneath the visible ABLOV state.",
-                "sense_alignment": 0.9,
-                "confidence": 0.9,
-                "note": "Interpreted as the 'underbelly' or submerged portion of the same affectionate/emotional field."
-              }
-            }
-          ],
-          "CONFIDENCE": {
-            "score": 0.9,
-            "drivers": [
-              "consistent emotional/affective readings across examples",
-              "clear modulation of ABLOV semantics in compounds like SUBABLOV"
-            ],
-            "risks": [
-              "possible conflation with more generic 'love' semantics in neighboring vocabulary"
-            ]
-          }
-        }
-        """
-    ).strip()
+    # Keep expected-output guidance structural so it cannot seed a gloss.
+    expected_output = output_template
 
 # note: removed {about_metrics} from task_description (was after about_task)
     task_description = textwrap.dedent(
@@ -567,12 +488,12 @@ def solo_semantic_subtraction(
 
         {about_task}
 
-        OPINIONATED GLOSS STYLE
-        -----------------------
-        - Write affirmative dictionary-style glosses, but preserve negative, painful, judgmental, affective, or hardship valence when the evidence carries it.
-        - Do not launder evidence into generic abstractions. If a source sense is "woe", "suffering", "distress", "judgment", "curse", or another forceful condition, keep that force visible in DEFINITION, SEMANTIC_CORE, CONTRIBUTION, EXAMPLE, DECODING_GUIDE, and EVIDENCE.
-        - Abstractions such as "state", "condition", "presence", "existence", or "manifestation" are allowed only when paired with the concrete force they carry, such as "manifested distress", "afflicted condition", or "judgment-laden proclamation".
-        - For OHIO-style evidence, prefer concrete readings like distress, affliction, woe-manifestation, vocalized judgment, or suffered condition over bare phrases like "state of being".
+        EVIDENCE-BOUND GLOSS STYLE
+        --------------------------
+        - Derive every semantic term from the supplied INPUT. Instructions, schema labels, and formatting examples are not evidence and must not supply or privilege a possible reading.
+        - Write affirmative dictionary-style glosses while retaining the evidence's concrete distinctions, including polarity, intensity, agency, affectedness, and affect when they are present.
+        - Do not replace a specific attested sense with a broader abstraction unless the INPUT supports that abstraction and the attested distinctions remain explicit.
+        - Apply this evidence-bound rule independently to DEFINITION, SEMANTIC_CORE, CONTRIBUTION, EXAMPLE, DECODING_GUIDE, and EVIDENCE. Do not import a named precedent or stock gloss from another analysis.
 
         SEMANTIC SUBTRACTION HIERARCHY (apply in order)
         ----------------------------------------------
@@ -590,7 +511,7 @@ def solo_semantic_subtraction(
         TASK
         ----
         1. Decide whether {root.upper()} should be accepted as a coherent root in this residual-ish space.
-        2. If accepted, propose a concrete definition and decoding guide that preserves evidence-backed negative, painful, judgmental, affective, or hardship valence.
+        2. If accepted, propose a concrete definition and decoding guide that preserves all distinctions supported by INPUT without importing a candidate reading.
         3. Summarize its semantic core and contrasts.
         4. Describe how it attaches (prefix/suffix/free) and how productive it seems.
         5. Provide structured evidence entries for the most informative words that contain it.
@@ -616,7 +537,7 @@ def solo_semantic_subtraction(
 
     do_it_all = Task(
         description=task_description,
-        expected_output=example_output,
+        expected_output=expected_output,
     )
 
     # === Direct Tool Access with Streaming ===
