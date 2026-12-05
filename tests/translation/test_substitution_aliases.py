@@ -80,9 +80,9 @@ def test_collect_lookup_substitution_rules_supports_directional_expansions() -> 
         "y": {
             "canonical": "y",
             "alternates": [
-                {"value": "i", "direction": "from"},
+                {"value": "i", "direction": "canon_to_alternate"},
                 {"value": "ee", "direction": "both"},
-                {"value": "z", "direction": "to"},
+                {"value": "z", "direction": "alternate_to_canon"},
             ],
         },
         "q": {

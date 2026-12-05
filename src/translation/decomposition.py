@@ -19,6 +19,12 @@ from enochian_lm.root_extraction.utils.candidate_finder import (
     MorphemeCandidateFinder,
 )
 from .repository import WordEvidence
+from .segment_constraints import (
+    RequiredSegment,
+    breakdown_satisfies_required_segments,
+    segmentation_satisfies_required_segments,
+    span_respects_required_segments,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -103,6 +109,7 @@ class DecompositionEngine:
         definition_counts: dict[str, int] | None = None,
         definition_glosses: dict[str, list[tuple[str, float | None]]] | None = None,
         evidence_mode: str | None = "all",
+        required_segments: Sequence[RequiredSegment] | None = None,
     ) -> tuple[list[Decomposition], dict[str, object]]:
         """Return all plausible decompositions for ``word`` plus diagnostics.
 
@@ -131,6 +138,7 @@ class DecompositionEngine:
             "dictionary_ngram_keys": 0,
             "dictionary_ngram_entries": 0,
             "dictionary_forced": force_dictionary,
+            "required_segment_drops": 0,
         }
 
         if not word:
@@ -184,6 +192,14 @@ class DecompositionEngine:
                 if len(morphs) == 1 and morphs[0] == normalized:
                     continue
             breakdown = _build_breakdown(self.candidate_finder, normalized, coverage)
+            if not breakdown_satisfies_required_segments(
+                breakdown,
+                required_segments,
+            ):
+                diagnostics["required_segment_drops"] = (
+                    int(diagnostics["required_segment_drops"]) + 1
+                )
+                continue
 
             morph_support = {
                 morph: _classify_support(morph, support_lookup) for morph in morphs
@@ -313,6 +329,7 @@ def enumerate_attested_segmentations_with_diagnostics(
     max_partial_per_index: int,
     max_full_segmentations: int,
     min_piece_len: int = 1,
+    required_segments: Sequence[RequiredSegment] | None = None,
 ) -> tuple[list[list[str]], dict[str, int]]:
     """Enumerate full-cover segmentations using attested pieces only."""
     diagnostics = {
@@ -351,8 +368,20 @@ def enumerate_attested_segmentations_with_diagnostics(
                 if not normalized.startswith(piece, index):
                     continue
                 next_index = index + len(piece)
+                if not span_respects_required_segments(
+                    index,
+                    next_index,
+                    piece,
+                    required_segments,
+                ):
+                    continue
                 new_path = partial + [piece]
                 if next_index == len(normalized):
+                    if not segmentation_satisfies_required_segments(
+                        new_path,
+                        required_segments,
+                    ):
+                        continue
                     diagnostics["enumerated_full_count"] += 1
                     segmentations.append(new_path)
                     segmentations = _prune_segmentations(
@@ -382,6 +411,7 @@ def enumerate_attested_segmentations(
     max_partial_per_index: int,
     max_full_segmentations: int,
     min_piece_len: int = 1,
+    required_segments: Sequence[RequiredSegment] | None = None,
 ) -> list[list[str]]:
     """Enumerate full-cover segmentations using attested pieces only."""
     segmentations, _ = enumerate_attested_segmentations_with_diagnostics(
@@ -390,6 +420,7 @@ def enumerate_attested_segmentations(
         max_partial_per_index=max_partial_per_index,
         max_full_segmentations=max_full_segmentations,
         min_piece_len=min_piece_len,
+        required_segments=required_segments,
     )
     return segmentations
 

@@ -1602,7 +1602,9 @@ class RootExtractionCrew:
                 signature = cluster_signature(merged_cluster)
                 checkpoint = completed_cluster_checkpoints.get(signature)
                 if checkpoint is not None:
-                    saved_index = int(checkpoint["cluster_index"]) + 1
+                    # checkpoint values may be typed as generic objects (e.g. from sqlite rows),
+                    # coerce safely to int with a fallback to 0 to satisfy static typing
+                    saved_index = int(checkpoint.get("cluster_index") or 0) + 1
                     stream_text(
                         f"[↺] Cluster #{cluster_id + 1} exactly matches saved "
                         f"cluster #{saved_index} from this queue cycle. Reusing "

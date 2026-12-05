@@ -22,7 +22,7 @@ def load_substitution_map() -> dict[str, list[str]]:
     for k, v in raw.items():
         subs = []
         for alt in v["alternates"]:
-            if alt["direction"] in ["to", "both"]:
+            if alt["direction"] in ["canon_to_alternate", "both"]:
                 subs.append(alt["value"])
         subst_map[k] = subs if subs else [k]
     return subst_map

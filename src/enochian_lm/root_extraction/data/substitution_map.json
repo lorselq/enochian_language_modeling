@@ -1,24 +1,28 @@
 {
   "a": {
     "canonical": "a",
-    "alternates": [{ "value": "un", "confidence": "low", "direction": "to" }]
+    "alternates": [
+      { "value": "un", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "ay", "confidence": "medium", "direction": "canon_to_alternate" },
+      { "value": "ai", "confidence": "medium", "direction": "canon_to_alternate" }
+    ]
   },
   "b": {
     "canonical": "b",
     "alternates": [
       { "value": "be", "confidence": "medium", "direction": "both" },
       { "value": "bi", "confidence": "medium", "direction": "both" },
-      { "value": "pa", "confidence": "low", "direction": "to" },
-      { "value": "pah", "confidence": "low", "direction": "to" }
+      { "value": "pa", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "pah", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "c": {
     "canonical": "c",
     "alternates": [
-      { "value": "k", "confidence": "high", "direction": "to" },
+      { "value": "k", "confidence": "high", "direction": "both" },
       { "value": "t", "confidence": "medium", "direction": "both" },
-      { "value": "veh", "confidence": "low", "direction": "to" },
-      { "value": "ve", "confidence": "low", "direction": "to" }
+      { "value": "veh", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "ve", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "d": {
@@ -27,21 +31,21 @@
       { "value": "t", "confidence": "high", "direction": "both" },
       { "value": "de", "confidence": "medium", "direction": "both" },
       { "value": "di", "confidence": "medium", "direction": "both" },
-      { "value": "gal", "confidence": "low", "direction": "to" }
+      { "value": "gal", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "e": {
     "canonical": "e",
     "alternates": [
-      { "value": "graph", "confidence": "low", "direction": "to" },
-      { "value": "graf", "confidence": "low", "direction": "to" }
+      { "value": "graph", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "graf", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "f": {
     "canonical": "f",
     "alternates": [
       { "value": "ef", "confidence": "high", "direction": "both" },
-      { "value": "or", "confidence": "low", "direction": "to" }
+      { "value": "or", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "g": {
@@ -49,14 +53,14 @@
     "alternates": [
       { "value": "ge", "confidence": "medium", "direction": "both" },
       { "value": "gi", "confidence": "medium", "direction": "both" },
-      { "value": "ged", "confidence": "low", "direction": "to" }
+      { "value": "ged", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "h": {
     "canonical": "h",
     "alternates": [
-      { "value": "na", "confidence": "low", "direction": "to" },
-      { "value": "nahath", "confidence": "low", "direction": "to" }
+      { "value": "na", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "nahath", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "i": {
@@ -64,63 +68,59 @@
     "alternates": [
       { "value": "y", "confidence": "high", "direction": "both" },
       { "value": "j", "confidence": "medium", "direction": "both" },
-      { "value": "gon", "confidence": "low", "direction": "to" }
+      { "value": "gon", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "j": {
     "canonical": "j",
-    "alternates": [
-      { "value": "i", "confidence": "high", "direction": "from" }
-    ]
+    "alternates": [{ "value": "i", "confidence": "high", "direction": "canon_to_alternate" }]
   },
   "k": {
     "canonical": "k",
-    "alternates": [
-      { "value": "c", "confidence": "high", "direction": "from" }
-    ]
+    "alternates": [{ "value": "c", "confidence": "high", "direction": "both" }]
   },
   "l": {
     "canonical": "l",
     "alternates": [
       { "value": "el", "confidence": "high", "direction": "both" },
-      { "value": "ur", "confidence": "low", "direction": "to" }
+      { "value": "ur", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "m": {
     "canonical": "m",
     "alternates": [
       { "value": "em", "confidence": "medium", "direction": "both" },
-      { "value": "tal", "confidence": "low", "direction": "to" }
+      { "value": "tal", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "n": {
     "canonical": "n",
     "alternates": [
       { "value": "en", "confidence": "medium", "direction": "both" },
-      { "value": "drux", "confidence": "low", "direction": "to" },
-      { "value": "drun", "confidence": "low", "direction": "to" },
-      { "value": "dru", "confidence": "low", "direction": "to" }
+      { "value": "drux", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "drun", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "dru", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "o": {
     "canonical": "o",
-    "alternates": [{ "value": "med", "confidence": "low", "direction": "to" }]
+    "alternates": [{ "value": "med", "confidence": "low", "direction": "alternate_to_canon" }]
   },
   "p": {
     "canonical": "p",
     "alternates": [
-      { "value": "pi", "confidence": "medium", "direction": "to" },
-      { "value": "pe", "confidence": "medium", "direction": "to" },
-      { "value": "mal", "confidence": "low", "direction": "to" },
-      { "value": "mals", "confidence": "low", "direction": "to" }
+      { "value": "pi", "confidence": "medium", "direction": "both" },
+      { "value": "pe", "confidence": "medium", "direction": "both" },
+      { "value": "mal", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "mals", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "q": {
     "canonical": "q",
     "alternates": [
       { "value": "qu", "confidence": "high", "direction": "both" },
-      { "value": "qua", "confidence": "medium", "direction": "to" },
-      { "value": "ger", "confidence": "low", "direction": "to" }
+      { "value": "qua", "confidence": "medium", "direction": "both" },
+      { "value": "ger", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "r": {
@@ -128,7 +128,7 @@
     "alternates": [
       { "value": "er", "confidence": "low", "direction": "both" },
       { "value": "ar", "confidence": "low", "direction": "both" },
-      { "value": "don", "confidence": "low", "direction": "from" }
+      { "value": "don", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "s": {
@@ -136,7 +136,7 @@
     "alternates": [
       { "value": "ph", "confidence": "medium", "direction": "both" },
       { "value": "es", "confidence": "medium", "direction": "both" },
-      { "value": "fam", "confidence": "low", "direction": "to" }
+      { "value": "fam", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "t": {
@@ -144,7 +144,7 @@
     "alternates": [
       { "value": "d", "confidence": "medium", "direction": "both" },
       { "value": "c", "confidence": "medium", "direction": "both" },
-      { "value": "gisg", "confidence": "low", "direction": "to" }
+      { "value": "gisg", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "u": {
@@ -152,8 +152,8 @@
     "alternates": [
       { "value": "v", "confidence": "high", "direction": "both" },
       { "value": "w", "confidence": "low", "direction": "both" },
-      { "value": "van", "confidence": "low", "direction": "to" },
-      { "value": "uan", "confidence": "low", "direction": "to" }
+      { "value": "van", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "uan", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "v": {
@@ -161,29 +161,27 @@
     "alternates": [
       { "value": "u", "confidence": "high", "direction": "both" },
       { "value": "w", "confidence": "low", "direction": "both" },
-      { "value": "van", "confidence": "low", "direction": "to" },
-      { "value": "uan", "confidence": "low", "direction": "to" }
+      { "value": "van", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "uan", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "x": {
     "canonical": "x",
     "alternates": [
       { "value": "ex", "confidence": "medium", "direction": "both" },
-      { "value": "pal", "confidence": "low", "direction": "to" }
+      { "value": "pal", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   },
   "y": {
     "canonical": "y",
-    "alternates": [
-      { "value": "i", "confidence": "high", "direction": "from" }
-    ]
+    "alternates": [{ "value": "i", "confidence": "high", "direction": "canon_to_alternate" }]
   },
   "z": {
     "canonical": "z",
     "alternates": [
       { "value": "zod", "confidence": "low", "direction": "both" },
-      { "value": "ceph", "confidence": "low", "direction": "to" },
-      { "value": "cef", "confidence": "low", "direction": "to" }
+      { "value": "ceph", "confidence": "low", "direction": "alternate_to_canon" },
+      { "value": "cef", "confidence": "low", "direction": "alternate_to_canon" }
     ]
   }
 }

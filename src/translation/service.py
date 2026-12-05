@@ -100,6 +100,13 @@ from .speculative import (
     SpeculativeProfile,
     build_speculative_candidates,
 )
+from .segment_constraints import (
+    RequiredSegment,
+    candidate_satisfies_required_segments,
+    preflight_required_root_support,
+    serialize_required_segments,
+    validate_word_required_segments,
+)
 from .substitution_aliases import (
     LookupSubstitutionRule,
     build_lookup_aliases,
@@ -587,6 +594,7 @@ class SingleWordTranslationService:
         speculative_profile: str = "default",
         translation_profile: str = "default",
         progress_reporter: TranslationProgressReporter | None = None,
+        required_segments: Sequence[RequiredSegment] | None = None,
     ) -> dict[str, object]:
         """Run the full single-word pipeline with optional LLM synthesis.
 
@@ -601,9 +609,22 @@ class SingleWordTranslationService:
         if not normalized:
             raise ValueError("Word must be a non-empty string.")
 
+        active_required_segments = validate_word_required_segments(
+            normalized,
+            required_segments,
+            allow_whole_word=allow_whole_word,
+        )
+
         active_variants = list(variants) if variants else self.active_variants
         if active_variants:
             self.repository.require_variants(active_variants)
+        required_root_preflight = preflight_required_root_support(
+            self.repository,
+            active_required_segments,
+            variants=active_variants or self.repository.variants,
+            dictionary_enabled=allow_dictionary,
+            dictionary_entries=self.candidate_finder.dictionary,
+        )
         active_translation_profile = load_translation_profile(translation_profile)
 
         dictionary_snapshot = self.candidate_finder.dictionary
@@ -624,6 +645,9 @@ class SingleWordTranslationService:
                 )
                 return {
                     "word": normalized,
+                    "required_segments": serialize_required_segments(
+                        active_required_segments
+                    ),
                     "variants_queried": active_variants or [],
                     "strategy": strategy,
                     "evidence_mode": evidence_mode.value,
@@ -671,6 +695,7 @@ class SingleWordTranslationService:
                             "fallback_mode": None,
                             "fallback_min_coverage_ratio": None,
                         },
+                        "required_segments": required_root_preflight,
                         "root_groups": self._empty_root_group_diagnostics(
                             enabled=with_root_groups or use_root_groups_for_ranking,
                             use_for_ranking=use_root_groups_for_ranking,
@@ -802,6 +827,21 @@ class SingleWordTranslationService:
                 evidence,
                 allow_whole_word=allow_whole_word,
             )
+            if active_required_segments:
+                unconstrained_exact_count = len(exact_candidates)
+                exact_candidates = [
+                    candidate
+                    for candidate in exact_candidates
+                    if candidate_satisfies_required_segments(
+                        candidate,
+                        active_required_segments,
+                    )
+                ]
+                if len(exact_candidates) < unconstrained_exact_count:
+                    blind_suppression_notes.append(
+                        "Required segments suppressed whole-word candidates that "
+                        "would absorb a mandatory morph span."
+                    )
             for candidate in exact_candidates:
                 self._attach_candidate_bundle_metadata(candidate)
                 self._attach_candidate_fnp_metadata(
@@ -813,6 +853,10 @@ class SingleWordTranslationService:
             attested_pieces = _collect_attested_pieces(
                 evidence, evidence_mode=evidence_mode.value
             )
+            if active_required_segments and allow_dictionary:
+                attested_pieces.update(
+                    str(morph).upper() for morph in evidence.dictionary_morphs
+                )
             attested_pieces_sample = sorted(
                 attested_pieces, key=lambda piece: (-len(piece), piece)
             )[:25]
@@ -865,6 +909,7 @@ class SingleWordTranslationService:
                         definition_counts=definition_counts,
                         definition_glosses=definition_glosses,
                         evidence_mode=evidence_mode.value,
+                        required_segments=active_required_segments,
                     )
                 )
                 if self._has_numeric_meta_shortcut_decomposition(
@@ -879,6 +924,7 @@ class SingleWordTranslationService:
                             max_partial_per_index=DEFAULT_MAX_PARTIAL_PER_INDEX,
                             max_full_segmentations=DEFAULT_MAX_FULL_SEGMENTATIONS,
                             min_piece_len=1,
+                            required_segments=active_required_segments,
                         )
                     )
                     if not allow_whole_word and len(normalized) > 1:
@@ -923,6 +969,7 @@ class SingleWordTranslationService:
                         max_partial_per_index=max_partial,
                         max_full_segmentations=max_full,
                         min_piece_len=min_piece_len,
+                        required_segments=active_required_segments,
                     )
                 )
                 enumerated_full_count = enumerator_diag["enumerated_full_count"]
@@ -1174,6 +1221,7 @@ class SingleWordTranslationService:
                         definition_counts=definition_counts,
                         definition_glosses=definition_glosses,
                         evidence_mode=evidence_mode.value,
+                        required_segments=active_required_segments,
                     )
                 )
                 diagnostics["beam_empty_fallback"] = guaranteed_diag
@@ -1246,6 +1294,7 @@ class SingleWordTranslationService:
                         definition_counts=definition_counts,
                         definition_glosses=definition_glosses,
                         evidence_mode=evidence_mode.value,
+                        required_segments=active_required_segments,
                     )
                 )
                 diagnostics["blind_full_cover_fallback"] = guaranteed_diag
@@ -1320,6 +1369,7 @@ class SingleWordTranslationService:
                         evidence_mode=evidence_mode.value,
                         profile=profile,
                         translation_profile=active_translation_profile,
+                        required_segments=active_required_segments,
                     )
                 )
                 speculative_diagnostics["competitive"] = bool(speculative_compete)
@@ -1349,6 +1399,15 @@ class SingleWordTranslationService:
                     allow_whole_word=allow_whole_word,
                     allow_dictionary=allow_dictionary,
                 )
+            if active_required_segments:
+                provisional_candidates = [
+                    candidate
+                    for candidate in provisional_candidates
+                    if candidate_satisfies_required_segments(
+                        candidate,
+                        active_required_segments,
+                    )
+                ]
             for candidate in provisional_candidates:
                 self._attach_candidate_bundle_metadata(candidate)
                 self._attach_candidate_fnp_metadata(
@@ -1396,6 +1455,17 @@ class SingleWordTranslationService:
                 provisional_candidates,
                 top_k=top_k,
             )
+            if active_required_segments:
+                candidate_pool = [
+                    candidate
+                    for candidate in candidate_pool
+                    if candidate_satisfies_required_segments(
+                        candidate,
+                        active_required_segments,
+                    )
+                ]
+                for rank, candidate in enumerate(candidate_pool, start=1):
+                    candidate["rank"] = rank
             for candidate in candidate_pool:
                 self._attach_candidate_fnp_metadata(
                     candidate,
@@ -1462,6 +1532,9 @@ class SingleWordTranslationService:
 
             return {
                 "word": normalized,
+                "required_segments": serialize_required_segments(
+                    active_required_segments
+                ),
                 "variants_queried": evidence.variants_queried,
                 "strategy": strategy,
                 "evidence_mode": evidence_mode.value,
@@ -1516,6 +1589,7 @@ class SingleWordTranslationService:
                         "fallback_min_coverage_ratio": fallback_min_coverage,
                     },
                     "speculative": speculative_diagnostics,
+                    "required_segments": required_root_preflight,
                     "fnp_profile_count": len(root_fnp_profiles),
                 },
                 "speculative_hypotheses": [
@@ -3184,6 +3258,7 @@ class SingleWordTranslationService:
         definition_counts: dict[str, int],
         definition_glosses: dict[str, list[tuple[str, float | None]]],
         evidence_mode: str,
+        required_segments: Sequence[RequiredSegment] | None = None,
     ) -> tuple[list[Decomposition], dict[str, object]]:
         """Guarantee a singleton-capable blind decomposition pass when needed.
 
@@ -3205,6 +3280,7 @@ class SingleWordTranslationService:
                 max_partial_per_index=max_partial,
                 max_full_segmentations=max_full,
                 min_piece_len=1,
+                required_segments=required_segments,
             )
         )
         if not allow_whole_word and len(word) > 1:

@@ -32,7 +32,9 @@ logger.setLevel(logging.WARNING)
 class Alternate(BaseModel):
     value: str
     confidence: float = 1.0
-    direction: Literal["to", "from", "both"] = "both"
+    direction: Literal[
+        "canon_to_alternate", "alternate_to_canon", "both"
+    ] = "both"
 
     @field_validator("value", mode="before")
     def normalize_value(cls, v: str) -> str:

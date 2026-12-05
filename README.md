@@ -247,6 +247,10 @@ Both dotenv files are ignored by Git. Do not commit credentials.
 | `src/loagaeth/data/liber_loagaeth.sqlite3` | Ingested _Liber Loagaeth_ database | No; generated |
 | `runs/`, `logs/`, `experiments/` | Reports, traces, exports, experiments | No; generated/local |
 
+Substitution directions are `canon_to_alternate`, `alternate_to_canon`, or
+`both`. In sequence-compression rules, `to` is the canonical form and `from`
+is the alternate form; `direction` says which transformation is enabled.
+
 The configured insights paths are:
 
 - Debate: `src/enochian_lm/root_extraction/interpretation/debate_derived_definitions.sqlite3`
@@ -891,10 +895,16 @@ The equivalent shared command is:
 
 ```bash
 poetry run enlm translate-word NAZPSAD
+poetry run enlm translate-word MADRIAX --variant solo \
+  --require-segment MAD AX@5
 ```
 
 Word options:
 
+- `--require-segment SEGMENT[@OFFSET] ...`: require each literal substring to
+  remain one standalone morph. Character offsets are zero-based; omit the
+  offset when the substring occurs exactly once. The flag accepts multiple
+  values and may be repeated.
 - `--variant {solo,debate,both}`: evidence DBs to query; default `both`.
 - `--strategy {prefer-fewer,prefer-known,prefer-balance}`: final reranking;
   default `prefer-balance`.
@@ -1006,6 +1016,8 @@ poetry run enochian-interpret agentic-translate NAZPSAD \
   --detail full \
   --format json \
   --pretty
+poetry run enlm agentic-translate "OL DORPHAL MADRIAX" --analysis-source solo \
+  --require-segment 0:L 2:AX@5
 ```
 
 The agentic layer is read-only with respect to insights and translation memory.
@@ -1017,6 +1029,8 @@ does not grant the dossier permission to mutate source data.
 Options:
 
 - positional `text`: word or phrase.
+- `--require-segment`: for words, use `SEGMENT[@OFFSET]`; for phrases, use
+  zero-based `TOKEN:SEGMENT[@OFFSET]`. Every listed span is mandatory.
 - `--kind {auto,word,phrase}`: default `auto`, inferred from token count.
 - `--analysis-source {solo,debate,both}`: default `both`.
 - `--top-k`: baseline candidates carried into the dossier; default `3`.
@@ -1041,6 +1055,12 @@ Options:
 The command exits `0` when a final translation recommendation is present, `1`
 when the dossier cannot recommend a reading, and `2` for invalid input or
 missing databases.
+
+Required roots are checked before decomposition or LLM setup. Each root must
+have accepted cluster, residual, or morph-hypothesis evidence in every selected
+insights database, or be present in the enabled canonical runtime dictionary.
+Raw/non-canon dictionary rows and smaller pieces do not satisfy this check.
+Use `--no-dictionary` to require database support exclusively.
 
 ## Dictionary enrichment and translation profiles
 

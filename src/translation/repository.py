@@ -292,14 +292,22 @@ class InsightsRepository:
                 for key in breakdown:
                     breakdown[key][variant] = None
                 continue
-            breakdown["clusters"][variant] = _count_matches(
-                conn,
-                """SELECT COUNT(*) FROM clusters
-                   WHERE TRIM(ngram) COLLATE NOCASE = ?
-                     AND action = 'escalate'
-                     AND verdict = 'True'""",
-                (normalized,),
-            )
+            try:
+                breakdown["clusters"][variant] = _count_matches(
+                    conn,
+                    """SELECT COUNT(*) FROM root_glosses
+                       WHERE TRIM(root) COLLATE NOCASE = ?""",
+                    (normalized,),
+                )
+            except Exception:
+                breakdown["clusters"][variant] = _count_matches(
+                    conn,
+                    """SELECT COUNT(*) FROM clusters
+                       WHERE TRIM(ngram) COLLATE NOCASE = ?
+                         AND action = 'escalate'
+                         AND verdict = 'True'""",
+                    (normalized,),
+                )
             breakdown["residual_semantics"][variant] = _count_matches(
                 conn,
                 "SELECT COUNT(*) FROM root_residual_semantics WHERE TRIM(residual) COLLATE NOCASE = ?",
@@ -433,15 +441,7 @@ class InsightsRepository:
             if not missing:
                 continue
 
-            placeholders = ",".join("?" for _ in missing)
-            rows = conn.execute(
-                f"""SELECT * FROM clusters
-                    WHERE UPPER(TRIM(ngram)) IN ({placeholders})
-                      AND action = 'escalate'
-                      AND verdict = 'True'
-                    ORDER BY ngram COLLATE NOCASE ASC, cluster_index ASC;""",
-                tuple(missing),
-            ).fetchall()
+            rows = self._fetch_accepted_cluster_rows(conn, missing)
             grouped = self._build_cluster_records_by_ngram(
                 conn,
                 variant,
@@ -453,20 +453,51 @@ class InsightsRepository:
     def _fetch_variant_clusters(
         self, conn: sqlite3.Connection, ngram: str, variant: str
     ) -> list[ClusterRecord]:
-        # Only fetch accepted clusters (action='escalate' AND verdict='True')
-        # Non-accepted clusters are either skipped or rejected definitions
-        query = """SELECT * FROM clusters
-           WHERE TRIM(ngram) COLLATE NOCASE = ?
-             AND action = 'escalate'
-             AND verdict = 'True'
-           ORDER BY cluster_index ASC;"""
-        cursor = conn.execute(query, (ngram,))
+        rows = self._fetch_accepted_cluster_rows(conn, [ngram.upper()])
         grouped = self._build_cluster_records_by_ngram(
             conn,
             variant,
-            cursor.fetchall(),
+            rows,
         )
         return list(grouped.get(ngram.upper(), ()))
+
+    @staticmethod
+    def _fetch_accepted_cluster_rows(
+        conn: sqlite3.Connection,
+        roots: Iterable[str],
+    ) -> list[sqlite3.Row]:
+        """Read accepted roots by their adjudicated root-gloss spelling.
+
+        ``clusters.ngram`` is the grouping key used by extraction and is not
+        necessarily the root ultimately accepted by the glossator. The
+        ``root_glosses`` view supplies that canonical lookup key and guarantees
+        valid, accepted JSON. Older databases without the view retain the
+        legacy cluster lookup as a compatibility fallback.
+        """
+
+        unique = sorted({str(root).strip().upper() for root in roots if root})
+        if not unique:
+            return []
+        placeholders = ",".join("?" for _ in unique)
+        try:
+            return conn.execute(
+                f"""SELECT c.*, UPPER(TRIM(g.root)) AS accepted_root
+                    FROM root_glosses AS g
+                    JOIN clusters AS c
+                      ON c.cluster_id = g.source_cluster_id
+                    WHERE UPPER(TRIM(g.root)) IN ({placeholders})
+                    ORDER BY g.root COLLATE NOCASE ASC, c.cluster_index ASC;""",
+                tuple(unique),
+            ).fetchall()
+        except Exception:
+            return conn.execute(
+                f"""SELECT * FROM clusters
+                    WHERE UPPER(TRIM(ngram)) IN ({placeholders})
+                      AND action = 'escalate'
+                      AND verdict = 'True'
+                    ORDER BY ngram COLLATE NOCASE ASC, cluster_index ASC;""",
+                tuple(unique),
+            ).fetchall()
 
     def _build_cluster_records_by_ngram(
         self,
@@ -482,11 +513,17 @@ class InsightsRepository:
         many overlapping ngrams in one pass.
         """
 
-        accepted_rows = [
-            row
-            for row in cluster_rows
-            if _glossator_definition_is_accepted(row["glossator_def"])
-        ]
+        accepted_rows = []
+        for row in cluster_rows:
+            row_keys = set(row.keys())
+            accepted_root = (
+                row["accepted_root"] if "accepted_root" in row_keys else None
+            )
+            if (
+                isinstance(accepted_root, str)
+                and accepted_root.strip()
+            ) or _glossator_definition_is_accepted(row["glossator_def"]):
+                accepted_rows.append(row)
         if not accepted_rows:
             return {}
 
@@ -501,7 +538,7 @@ class InsightsRepository:
                 variant=variant,
                 cluster_id=cluster_id,
                 run_id=str(row_dict.get("run_id")),
-                ngram=str(row_dict.get("ngram")),
+                ngram=str(row_dict.get("accepted_root") or row_dict.get("ngram")),
                 cluster_index=int(row_dict.get("cluster_index", 0)),
                 glossator_def=row_dict.get("glossator_def"),
                 residual_explained=_safe_float(row_dict.get("residual_explained")),
@@ -658,6 +695,64 @@ class InsightsRepository:
                 )
         return clusters, residuals, hypotheses
 
+    def fetch_required_root_presence(
+        self,
+        morphs: Iterable[str],
+        *,
+        variants: Iterable[str] | None = None,
+    ) -> dict[str, dict[str, list[str]]]:
+        """Return accepted standalone-root evidence by morph and variant.
+
+        Required-segment preflight intentionally excludes raw attestation rows:
+        a larger accepted root or source word containing a substring does not
+        establish that substring as a standalone root.  The three evidence
+        families below are already filtered to accepted records by their view
+        or cache loaders, keeping this lookup aligned with translation evidence
+        while remaining a small, read-only batch query.
+        """
+
+        selected = list(variants) if variants else self.variants
+        unique = sorted({str(morph).strip().upper() for morph in morphs if morph})
+        presence: dict[str, dict[str, list[str]]] = {
+            morph: {variant: [] for variant in selected} for morph in unique
+        }
+        if not unique:
+            return presence
+
+        placeholders = ",".join("?" for _ in unique)
+        for variant in selected:
+            conn = self._connections.get(variant)
+            if conn is None:
+                continue
+            try:
+                rows = conn.execute(
+                    f"""SELECT DISTINCT UPPER(TRIM(root)) AS root
+                        FROM root_glosses
+                        WHERE UPPER(TRIM(root)) IN ({placeholders});""",
+                    tuple(unique),
+                ).fetchall()
+            except Exception:
+                # Older insights databases may not expose root_glosses yet.
+                rows = []
+            for row in rows:
+                morph = str(row["root"]).upper()
+                sources = presence.get(morph, {}).get(variant)
+                if sources is not None:
+                    sources.append("root_glosses")
+
+        # Accepted residual semantics and morph hypotheses are also valid
+        # standalone-root evidence. Load only those two families here: cluster
+        # ngrams are source grouping keys and can differ from glossator ROOT.
+        self._populate_residual_cache_for_morphs(unique, variants=selected)
+        self._populate_hypothesis_cache_for_morphs(unique, variants=selected)
+        for morph in unique:
+            for variant in selected:
+                if self._residual_cache.get((variant, morph)):
+                    presence[morph][variant].append("residual")
+                if self._hypothesis_cache.get((variant, morph)):
+                    presence[morph][variant].append("hypothesis")
+        return presence
+
     def fetch_rejected_morphs(
         self,
         morphs: Iterable[str],
@@ -698,8 +793,9 @@ class InsightsRepository:
     ) -> dict[str, int]:
         """Return the count of accepted definitions per morph.
 
-        Accepted definitions are clusters with action='escalate' AND verdict='True'.
-        This count is used to determine specificity: fewer definitions = more specific.
+        Accepted definitions come from ``root_glosses`` when that view is
+        available. This count is used to determine specificity: fewer
+        definitions = more specific.
         """
         selected = list(variants) if variants else self.variants
         unique = {m.upper() for m in morphs if m}
@@ -1081,19 +1177,29 @@ class InsightsRepository:
                 continue
 
             placeholders = ",".join("?" for _ in missing)
-            rows = conn.execute(
-                f"""SELECT ngram, glossator_def
-                    FROM clusters
-                    WHERE UPPER(TRIM(ngram)) IN ({placeholders})
-                      AND action = 'escalate'
-                      AND verdict = 'True';""",
-                tuple(missing),
-            ).fetchall()
             grouped: dict[str, int] = {morph: 0 for morph in missing}
-            for row in rows:
-                if not _glossator_definition_is_accepted(row["glossator_def"]):
-                    continue
-                grouped[str(row["ngram"]).upper()] += 1
+            try:
+                rows = conn.execute(
+                    f"""SELECT UPPER(TRIM(root)) AS root
+                        FROM root_glosses
+                        WHERE UPPER(TRIM(root)) IN ({placeholders});""",
+                    tuple(missing),
+                ).fetchall()
+                for row in rows:
+                    grouped[str(row["root"]).upper()] += 1
+            except Exception:
+                rows = conn.execute(
+                    f"""SELECT ngram, glossator_def
+                        FROM clusters
+                        WHERE UPPER(TRIM(ngram)) IN ({placeholders})
+                          AND action = 'escalate'
+                          AND verdict = 'True';""",
+                    tuple(missing),
+                ).fetchall()
+                for row in rows:
+                    if not _glossator_definition_is_accepted(row["glossator_def"]):
+                        continue
+                    grouped[str(row["ngram"]).upper()] += 1
 
             for morph in missing:
                 self._accepted_definition_count_cache[(variant, morph)] = grouped.get(
@@ -1146,34 +1252,51 @@ class InsightsRepository:
             placeholders = ",".join("?" for _ in missing)
 
             if include_clusters:
-                if variant == "solo":
-                    cluster_sql = f"""SELECT ngram, glossator_def, semantic_coverage, cohesion, cohesion
-                        FROM clusters
-                        WHERE UPPER(TRIM(ngram)) IN ({placeholders})
-                          AND action = 'escalate'
-                          AND verdict = 'True'"""
-                else:
-                    cluster_sql = f"""SELECT ngram, glossator_def, semantic_coverage, semantic_cohesion, cohesion
-                        FROM clusters
-                        WHERE UPPER(TRIM(ngram)) IN ({placeholders})
-                          AND action = 'escalate'
-                          AND verdict = 'True'"""
-                rows = conn.execute(cluster_sql, tuple(missing)).fetchall()
-                for row in rows:
-                    definition, rejected = _parse_glossator_definition(row[1])
-                    if rejected or not definition:
+                try:
+                    rows = conn.execute(
+                        f"""SELECT root, definition, confidence_score
+                            FROM root_glosses
+                            WHERE UPPER(TRIM(root)) IN ({placeholders});""",
+                        tuple(missing),
+                    ).fetchall()
+                    cluster_glosses = [
+                        (row["root"], row["definition"], row["confidence_score"])
+                        for row in rows
+                    ]
+                except Exception:
+                    if variant == "solo":
+                        cluster_sql = f"""SELECT ngram, glossator_def, semantic_coverage, cohesion, cohesion
+                            FROM clusters
+                            WHERE UPPER(TRIM(ngram)) IN ({placeholders})
+                              AND action = 'escalate'
+                              AND verdict = 'True'"""
+                    else:
+                        cluster_sql = f"""SELECT ngram, glossator_def, semantic_coverage, semantic_cohesion, cohesion
+                            FROM clusters
+                            WHERE UPPER(TRIM(ngram)) IN ({placeholders})
+                              AND action = 'escalate'
+                              AND verdict = 'True'"""
+                    rows = conn.execute(cluster_sql, tuple(missing)).fetchall()
+                    cluster_glosses = []
+                    for row in rows:
+                        definition, rejected = _parse_glossator_definition(row[1])
+                        if rejected or not definition:
+                            continue
+                        score = _safe_float(row[2])
+                        if score is None:
+                            score = _safe_float(row[3])
+                        if score is None:
+                            score = _safe_float(row[4])
+                        cluster_glosses.append((row[0], definition, score))
+
+                for root, definition, score_raw in cluster_glosses:
+                    if definition is None or not str(definition).strip():
                         continue
-                    score = _safe_float(row[2])
-                    if score is None:
-                        score = _safe_float(row[3])
-                    if score is None:
-                        score = _safe_float(row[4])
-                    morph = str(row[0]).upper()
+                    morph = str(root).upper()
                     normalized = str(definition).strip()
+                    score = _safe_float(score_raw)
                     existing = grouped[morph].get(normalized)
-                    if existing is None or (
-                        score is not None and score > existing
-                    ):
+                    if existing is None or (score is not None and score > existing):
                         grouped[morph][normalized] = score
 
             if include_residuals:

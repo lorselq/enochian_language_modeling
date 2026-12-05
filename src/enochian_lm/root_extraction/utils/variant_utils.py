@@ -4,7 +4,7 @@ def normalize_word(word, subst_map):
     normalized = ""
     for char in word:
         if char in subst_map and any(
-            alt["direction"] in ["from", "both"]
+            alt["direction"] in ["alternate_to_canon", "both"]
             for alt in subst_map[char]["alternates"]
         ):
             normalized += subst_map[char]["canonical"]
@@ -15,7 +15,10 @@ def normalize_word(word, subst_map):
 
 def apply_sequence_compressions(word, compression_rules):
     for rule in compression_rules:
-        if rule["direction"] in ["from", "both"] and rule["from"] in word:
+        if (
+            rule["direction"] in ["alternate_to_canon", "both"]
+            and rule["from"] in word
+        ):
             word = word.replace(rule["from"], rule["to"])
     return word
 
@@ -29,7 +32,7 @@ def generate_variants(word, subst_map, max_subs=3, return_subst_meta=False):
         k: [
             (alt["value"], alt.get("type", "unknown"), alt.get("confidence", "low"))
             for alt in v["alternates"]
-            if alt["direction"] in ["to", "both"]
+            if alt["direction"] in ["canon_to_alternate", "both"]
         ]
         for k, v in subst_map.items()
     }

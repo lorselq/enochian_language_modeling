@@ -21,11 +21,19 @@ from collections.abc import Iterable, Sequence
 from dotenv import find_dotenv, load_dotenv
 
 from enochian_lm.common.config import get_config_paths
+from enochian_lm.root_extraction.utils.dictionary_loader import load_dictionary
 from enochian_lm.root_extraction.utils.local_env_refresher import sync_local_model_name
 
 from .llm_synthesis import DEFAULT_LLM_CONTEXT, LLMRequestProgress
 from .phrase_service import PhraseTranslationService
+from .repository import InsightsRepository
+from .segment_constraints import (
+    RequiredSegment,
+    preflight_required_root_support,
+    resolve_required_segment_specs,
+)
 from .service import InterpretationService, SingleWordTranslationService
+from .tokenization import tokenize_words
 
 INTERPRET_COMMAND = "interpret-text"
 TRANSLATE_WORD_COMMAND = "translate-word"
@@ -420,6 +428,18 @@ def configure_translate_word_parser(parser: argparse.ArgumentParser) -> None:
     """
     parser.add_argument("word", help="Single word to translate.")
     parser.add_argument(
+        "--require-segment",
+        action="append",
+        nargs="+",
+        default=[],
+        metavar="SEGMENT[@OFFSET]",
+        help=(
+            "Require one or more literal standalone morph spans. Offsets are "
+            "zero-based; omit @OFFSET when the segment occurs exactly once. "
+            "The option may be repeated."
+        ),
+    )
+    parser.add_argument(
         "--variant",
         choices=["solo", "debate", "both"],
         default="both",
@@ -805,7 +825,35 @@ def configure_agentic_translate_parser(parser: argparse.ArgumentParser) -> None:
     exposing a richer researcher workflow with explicit solo/debate provenance.
     """
 
+    parser.formatter_class = argparse.RawDescriptionHelpFormatter
+    parser.epilog = (
+        "Examples of --require-segment:\n"
+        "  PIRIPS -> PIR | IPS; examine PIRIPSAX as PIR | IPS | AX:\n"
+        "    poetry run %(prog)s PIRIPSAX \\\n"
+        "      --require-segment PIR@0 IPS@3 AX@6 \\\n"
+        "      --format json --detail full --pretty\n"
+        "  Require only the suffix (PIRIPS may split differently):\n"
+        "    poetry run %(prog)s PIRIPSAX --require-segment AX@6\n"
+        "  In a phrase, token 1 is the second word:\n"
+        '    poetry run %(prog)s "OL PIRIPSAX" --require-segment 1:AX@6\n\n'
+        "Required pieces need accepted root evidence. These constraints fix "
+        "morph spans, not definitions."
+    )
     parser.add_argument("text", help="Word or phrase to translate into a dossier.")
+    parser.add_argument(
+        "--require-segment",
+        action="append",
+        nargs="+",
+        default=[],
+        metavar="REQUIRED_SEGMENT",
+        help=(
+            "Require each literal substring as one standalone morph. List every "
+            "piece to fix a complete split. Use SEGMENT[@OFFSET] for a word or "
+            "TOKEN:SEGMENT[@OFFSET] for a phrase; indexes start at zero. Omit "
+            "@OFFSET when the piece occurs once in its word. Accepts multiple "
+            "values or repeated flags."
+        ),
+    )
     parser.add_argument(
         "--kind",
         choices=["auto", "word", "phrase"],
@@ -1070,6 +1118,19 @@ def agentic_translate_from_args(args: argparse.Namespace) -> int:
         _emit_error("Text must be a non-empty string.")
         return 2
 
+    agentic_phrase = args.kind == "phrase" or (
+        args.kind == "auto" and len(tokenize_words(text)) > 1
+    )
+    try:
+        required_segments = resolve_required_segment_specs(
+            text,
+            _flatten_required_segment_args(getattr(args, "require_segment", [])),
+            phrase=agentic_phrase,
+        )
+    except ValueError as exc:
+        _emit_error(str(exc))
+        return 2
+
     variants = _resolve_variants(args.analysis_source)
     missing = _missing_db_paths(variants)
     if missing:
@@ -1077,6 +1138,16 @@ def agentic_translate_from_args(args: argparse.Namespace) -> int:
             "Missing insights database file(s): "
             + ", ".join(str(path) for path in missing)
         )
+        return 2
+
+    try:
+        _preflight_required_segments_from_config(
+            required_segments,
+            variants=variants,
+            allow_dictionary=bool(args.allow_dictionary),
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        _emit_error(str(exc))
         return 2
 
     llm_enabled = bool(args.llm) if args.llm or args.no_llm else False
@@ -1107,6 +1178,7 @@ def agentic_translate_from_args(args: argparse.Namespace) -> int:
                 speculative=bool(args.speculative),
                 speculative_profile=str(args.speculative_profile),
                 translation_profile=str(args.translation_profile),
+                required_segments=required_segments,
             )
             if args.format == "json":
                 payload = (
@@ -1142,6 +1214,11 @@ def translate_word_from_args(args: argparse.Namespace) -> int:
     """
     try:
         word = _normalize_word(args.word)
+        required_segments = resolve_required_segment_specs(
+            word,
+            _flatten_required_segment_args(getattr(args, "require_segment", [])),
+            phrase=False,
+        )
     except ValueError as exc:
         _emit_error(str(exc))
         return 2
@@ -1153,6 +1230,16 @@ def translate_word_from_args(args: argparse.Namespace) -> int:
             "Missing insights database file(s): "
             + ", ".join(str(path) for path in missing)
         )
+        return 2
+
+    try:
+        _preflight_required_segments_from_config(
+            required_segments,
+            variants=variants,
+            allow_dictionary=bool(args.allow_dictionary),
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        _emit_error(str(exc))
         return 2
 
     llm_enabled = bool(args.llm) if args.llm or args.no_llm else False
@@ -1223,6 +1310,7 @@ def translate_word_from_args(args: argparse.Namespace) -> int:
                         speculative_profile=str(args.speculative_profile),
                         translation_profile=str(args.translation_profile),
                         progress_reporter=progress_renderer if llm_enabled else None,
+                        required_segments=required_segments,
                     )
                 finally:
                     progress_renderer.stop_heartbeat()
@@ -1412,6 +1500,55 @@ def _normalize_word(word: str) -> str:
     return normalized
 
 
+def _flatten_required_segment_args(raw_values: object) -> list[str]:
+    """Flatten repeatable argparse groups while tolerating direct test calls."""
+
+    if not isinstance(raw_values, Sequence) or isinstance(raw_values, (str, bytes)):
+        return []
+    flattened: list[str] = []
+    for value in raw_values:
+        if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+            flattened.extend(str(item) for item in value)
+        else:
+            flattened.append(str(value))
+    return flattened
+
+
+def _preflight_required_segments_from_config(
+    constraints: Sequence[RequiredSegment],
+    *,
+    variants: Sequence[str],
+    allow_dictionary: bool,
+) -> dict[str, object]:
+    """Run the required-root check without constructing heavy translation services."""
+
+    if not constraints:
+        return {
+            "enabled": False,
+            "constraints": [],
+            "roots": {},
+        }
+
+    paths = get_config_paths()
+    repository = InsightsRepository(
+        solo_path=Path(paths["solo"]),
+        debate_path=Path(paths["debate"]),
+    )
+    try:
+        dictionary_entries = (
+            load_dictionary(str(paths["dictionary"])) if allow_dictionary else []
+        )
+        return preflight_required_root_support(
+            repository,
+            constraints,
+            variants=list(variants),
+            dictionary_enabled=allow_dictionary,
+            dictionary_entries=dictionary_entries,
+        )
+    finally:
+        repository.close()
+
+
 def _resolve_evidence_mode(
     raw_mode: str,
 ) -> SingleWordTranslationService.EvidenceMode:
@@ -1557,6 +1694,7 @@ def _build_output_payload(
         "llm_enabled": result.get("llm_enabled"),
         "llm_mode": result.get("llm_mode"),
         "llm_context": result.get("llm_context"),
+        "required_segments": result.get("required_segments", []),
         "senses": senses,
         "evidence": evidence,
         "fallback_morphs": result.get("fallback_morphs", []),
@@ -1908,6 +2046,18 @@ def _format_variant_report(
     lines.append(f"Word: {word}")
     lines.append(f"Variant: {variant}")
     lines.append(f"Strategy: {strategy}")
+    required_segments = payload.get("required_segments")
+    if isinstance(required_segments, list) and required_segments:
+        labels = []
+        for raw_constraint in required_segments:
+            if not isinstance(raw_constraint, dict):
+                continue
+            labels.append(
+                f"{raw_constraint.get('segment', '?')}@"
+                f"{raw_constraint.get('start', '?')}"
+            )
+        if labels:
+            lines.append("Required segments: " + ", ".join(labels))
     if isinstance(evidence_mode, str) and evidence_mode:
         lines.append(f"Evidence mode: {evidence_mode}")
     if isinstance(weighting_enabled, bool):

@@ -162,7 +162,7 @@ def collect_letter_out_rules(
 ) -> list[tuple[str, str]]:
     """
     From substitution_map.json, collect canonical->alternate **letter** rules for variant generation.
-    Only use alternates whose direction allows CANONICAL→ALT: i.e., 'from' or 'both'.
+    Only use alternates whose direction allows CANONICAL→ALT.
     Only single-letter alternates are used here (multi-letter belongs to sequence rules).
     """
     out: list[tuple[str, str]] = []
@@ -173,10 +173,14 @@ def collect_letter_out_rules(
         for alt in spec.get("alternates", []):
             val = str(alt.get("value", "")).upper()
             conf = str(alt.get("confidence", "low")).lower()
-            dire = str(alt.get("direction", "to")).lower()
+            dire = str(alt.get("direction", "alternate_to_canon")).lower()
             if not val or conf not in allow_levels:
                 continue
-            if dire in ("from", "both") and len(canon) == 1 and len(val) == 1:
+            if (
+                dire in ("canon_to_alternate", "both")
+                and len(canon) == 1
+                and len(val) == 1
+            ):
                 out.append((canon, val))
     return out
 
@@ -184,14 +188,14 @@ def collect_letter_out_rules(
 def collect_seq_out_rules(seq_rules: list[SequenceRule]) -> list[tuple[str, str]]:
     """
     From sequence_compressions.json, collect canonical->surface rules.
-    Use entries whose 'direction' allows CANONICAL→ALT: 'to' or 'both'.
+    Use entries whose 'direction' allows CANONICAL→ALT.
     Note: compressions are usually defined as FROM->TO (surface->canonical),
           so we invert for variant generation: canonical(TO) -> surface(FROM).
     """
     out: list[tuple[str, str]] = []
     for r in seq_rules:
-        dire = str(r.get("direction", "from")).lower()
-        if dire in ("to", "both"):
+        dire = str(r.get("direction", "alternate_to_canon")).lower()
+        if dire in ("canon_to_alternate", "both"):
             fr = str(r.get("from", "")).upper()
             to = str(r.get("to", "")).upper()
             if fr and to:

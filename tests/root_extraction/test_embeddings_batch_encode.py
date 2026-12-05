@@ -95,3 +95,19 @@ def test_cluster_definitions_batches_uncached_definition_encoding() -> None:
         similarity_threshold=0.99,
     )
     assert embedder.calls == []
+
+
+def test_cluster_definitions_normalizes_single_item_batches() -> None:
+    embeddings_module._SENTENCE_EMBED_CACHE.clear()
+    embedder = _BatchEmbedder()
+    cache = embeddings_module._SENTENCE_EMBED_CACHE
+    model_name = "paraphrase-MiniLM-L6-v2"
+
+    embeddings_module.cluster_definitions(["alpha"], model=embedder)
+    assert cache[(model_name, "alpha")].shape == (2,)
+
+    embeddings_module.cluster_definitions(["beta", "gamma"], model=embedder)
+    clusters = embeddings_module.cluster_definitions(
+        ["alpha", "beta"], model=embedder, similarity_threshold=0.99
+    )
+    assert clusters == [{"members": [0, 1], "representative": 0}]

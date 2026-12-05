@@ -279,7 +279,7 @@ def cluster_definitions(
             ]
 
         for index, encoded in zip(uncached_indices, encoded_rows, strict=False):
-            embedding = np.array(encoded, dtype=float)
+            embedding = np.array(encoded, dtype=float).reshape(-1)
             key = (model_name, definitions[index])
             _SENTENCE_EMBED_CACHE[key] = embedding
             embeddings[index] = embedding

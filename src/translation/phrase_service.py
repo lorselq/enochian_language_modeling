@@ -11,7 +11,7 @@ each other before any optional LLM rendering happens.
 
 import copy
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import TracebackType
@@ -52,6 +52,12 @@ from .placeholder_glosses import (
     unresolved_token_gloss,
 )
 from .repository import WordEvidence
+from .segment_constraints import (
+    RequiredSegment,
+    constraints_by_token,
+    preflight_required_root_support,
+    serialize_required_segments,
+)
 from .service import SingleWordTranslationService
 from .strategies import compose_semantic_bundle, extract_definition_candidates
 
@@ -318,6 +324,7 @@ class PhraseTranslationService:
         speculative_profile: str = "default",
         translation_profile: str = "default",
         progress_reporter: PhraseProgressReporter | None = None,
+        required_segments: Sequence[RequiredSegment] | None = None,
     ) -> dict[str, object]:
         """Translate one phrase, splitting semicolon/colon clauses first.
 
@@ -330,8 +337,28 @@ class PhraseTranslationService:
         normalized_phrase = (phrase or "").strip()
         if not normalized_phrase:
             raise ValueError("Phrase must be a non-empty string.")
+        active_required_segments = list(required_segments or ())
+        source_tokens = tokenize_words(normalized_phrase)
+        self._validate_phrase_required_segments(
+            source_tokens,
+            active_required_segments,
+            allow_whole_word=allow_whole_word,
+        )
+        active_variants = list(variants) if variants else self.word_service.active_variants
+        if active_required_segments:
+            preflight_required_root_support(
+                self.word_service.repository,
+                active_required_segments,
+                variants=active_variants or self.word_service.repository.variants,
+                dictionary_enabled=allow_dictionary,
+                dictionary_entries=self.word_service.candidate_finder.dictionary,
+            )
         clauses = self._split_phrase_clauses(normalized_phrase)
         if len(clauses) > 1:
+            clause_required_segments = self._required_segments_by_clause(
+                clauses,
+                active_required_segments,
+            )
             clause_results = [
                 self._translate_phrase_single_clause(
                     clause,
@@ -353,14 +380,19 @@ class PhraseTranslationService:
                     speculative_profile=speculative_profile,
                     translation_profile=translation_profile,
                     progress_reporter=progress_reporter,
+                    required_segments=clause_required_segments[index],
                 )
-                for clause in clauses
+                for index, clause in enumerate(clauses)
             ]
-            return self._compose_clause_results(
+            composed = self._compose_clause_results(
                 normalized_phrase,
                 clauses,
                 clause_results,
             )
+            composed["required_segments"] = serialize_required_segments(
+                active_required_segments
+            )
+            return composed
         return self._translate_phrase_single_clause(
             normalized_phrase,
             variants=variants,
@@ -381,6 +413,7 @@ class PhraseTranslationService:
             speculative_profile=speculative_profile,
             translation_profile=translation_profile,
             progress_reporter=progress_reporter,
+            required_segments=active_required_segments,
         )
 
     def _translate_phrase_single_clause(
@@ -405,6 +438,7 @@ class PhraseTranslationService:
         speculative_profile: str = "default",
         translation_profile: str = "default",
         progress_reporter: PhraseProgressReporter | None = None,
+        required_segments: Sequence[RequiredSegment] | None = None,
     ) -> dict[str, object]:
         """Translate a phrase and expose both technical and layman-readable outputs.
 
@@ -422,6 +456,7 @@ class PhraseTranslationService:
         tokens = tokenize_words(normalized_phrase)
         if not tokens:
             raise ValueError("Phrase must contain at least one alphabetic token.")
+        required_by_token = constraints_by_token(required_segments)
 
         llm_enabled = self.word_service.llm_enabled if llm is None else bool(llm)
         memory_lookup_enabled = self.use_memory if use_memory is None else bool(use_memory)
@@ -430,7 +465,10 @@ class PhraseTranslationService:
         token_payloads: list[dict[str, object]] = []
         footnoted_translation = ""
         translation_footnotes: list[dict[str, object]] = []
-        word_result_cache: dict[str, dict[str, object]] = {}
+        word_result_cache: dict[
+            tuple[str, tuple[tuple[str, int, int], ...]],
+            dict[str, object],
+        ] = {}
 
         self._prewarm_phrase_evidence(
             tokens=tokens,
@@ -443,16 +481,27 @@ class PhraseTranslationService:
             "Preparing phrase translation...",
             stage_id="prepare",
         )
-        for index, token in enumerate(tokens, start=1):
+        for token_index, token in enumerate(tokens):
+            token_required_segments = [
+                constraint.word_local()
+                for constraint in required_by_token.get(token_index, [])
+            ]
             self._report_progress(
                 progress_reporter,
-                f"Analyzing token {index}/{len(tokens)}: {token.upper()}",
+                f"Analyzing token {token_index + 1}/{len(tokens)}: {token.upper()}",
                 stage_id="token_analysis",
-                current=index,
+                current=token_index + 1,
                 total=len(tokens),
                 token=token.upper(),
             )
-            cached_result = word_result_cache.get(token.upper())
+            cache_key = (
+                token.upper(),
+                tuple(
+                    (constraint.segment, constraint.start, constraint.end)
+                    for constraint in token_required_segments
+                ),
+            )
+            cached_result = word_result_cache.get(cache_key)
             if cached_result is None:
                 cached_result = self.word_service.translate_word(
                     token,
@@ -472,8 +521,9 @@ class PhraseTranslationService:
                     speculative_compete=bool(speculative),
                     speculative_profile=speculative_profile,
                     translation_profile=translation_profile,
+                    required_segments=token_required_segments,
                 )
-                word_result_cache[token.upper()] = copy.deepcopy(cached_result)
+                word_result_cache[cache_key] = copy.deepcopy(cached_result)
             word_result = copy.deepcopy(cached_result)
             token_candidates = self._token_candidates_from_word_result(
                 token,
@@ -484,7 +534,7 @@ class PhraseTranslationService:
             if not token_candidates:
                 fallback_candidates = (
                     self._fallback_token_candidates(token)
-                    if memory_lookup_enabled
+                    if memory_lookup_enabled and not token_required_segments
                     else []
                 )
                 if fallback_candidates:
@@ -777,6 +827,7 @@ class PhraseTranslationService:
         result_payload = {
             "phrase": normalized_phrase,
             "tokens": tokens,
+            "required_segments": serialize_required_segments(required_segments),
             "variants_queried": active_variants or self.word_service.repository.variants,
             "strategy": strategy,
             "evidence_mode": evidence_mode.value,
@@ -851,6 +902,65 @@ class PhraseTranslationService:
             chosen_parse=chosen_parse,
         )
         return result_payload
+
+    @staticmethod
+    def _validate_phrase_required_segments(
+        tokens: Sequence[str],
+        constraints: Sequence[RequiredSegment],
+        *,
+        allow_whole_word: bool,
+    ) -> None:
+        """Validate resolved global token spans before phrase prewarming."""
+
+        for constraint in constraints:
+            if constraint.token_index < 0 or constraint.token_index >= len(tokens):
+                raise ValueError(
+                    f"Required segment targets missing token {constraint.token_index}."
+                )
+            token = tokens[constraint.token_index].upper()
+            if (
+                constraint.start < 0
+                or constraint.end != constraint.start + len(constraint.segment)
+                or constraint.end > len(token)
+                or token[constraint.start : constraint.end] != constraint.segment
+            ):
+                raise ValueError(
+                    f"Required segment {constraint.segment}@{constraint.start} "
+                    f"does not match token {constraint.token_index} ({token})."
+                )
+            if (
+                not allow_whole_word
+                and constraint.start == 0
+                and constraint.end == len(token)
+            ):
+                raise ValueError(
+                    "A full-token required segment conflicts with --no-whole-word."
+                )
+
+    @staticmethod
+    def _required_segments_by_clause(
+        clauses: Sequence[str],
+        constraints: Sequence[RequiredSegment],
+    ) -> list[list[RequiredSegment]]:
+        """Rebase global token indexes for independently translated clauses."""
+
+        grouped: list[list[RequiredSegment]] = []
+        token_offset = 0
+        for clause in clauses:
+            token_count = len(tokenize_words(clause))
+            clause_end = token_offset + token_count
+            grouped.append(
+                [
+                    replace(
+                        constraint,
+                        token_index=constraint.token_index - token_offset,
+                    )
+                    for constraint in constraints
+                    if token_offset <= constraint.token_index < clause_end
+                ]
+            )
+            token_offset = clause_end
+        return grouped
 
     @staticmethod
     def _apply_translation_surface_guard(

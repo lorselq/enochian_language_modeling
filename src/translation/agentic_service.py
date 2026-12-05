@@ -19,6 +19,11 @@ from typing import Any, Protocol
 
 from enochian_lm.common.config import get_config_paths
 from .llm_synthesis import DEFAULT_LLM_CONTEXT
+from .segment_constraints import (
+    RequiredSegment,
+    preflight_required_root_support,
+    serialize_required_segments,
+)
 from .tokenization import tokenize_words
 
 
@@ -155,6 +160,7 @@ class AgenticTranslationService:
         speculative: bool = True,
         speculative_profile: str = "default",
         translation_profile: str = "default",
+        required_segments: Sequence[RequiredSegment] | None = None,
     ) -> dict[str, object]:
         """Run fixed research phases with bounded alternate exploration.
 
@@ -172,6 +178,18 @@ class AgenticTranslationService:
         top_k = max(1, int(top_k))
         exploration_budget = max(0, int(exploration_budget))
         trace: list[dict[str, object]] = []
+        active_required_segments = list(required_segments or ())
+        required_root_preflight = preflight_required_root_support(
+            self.word_service.repository,
+            active_required_segments,
+            variants=sources,
+            dictionary_enabled=allow_dictionary,
+            dictionary_entries=getattr(
+                getattr(self.word_service, "candidate_finder", None),
+                "dictionary",
+                {},
+            ),
+        )
 
         baselines = self._run_baselines(
             normalized_text,
@@ -185,6 +203,7 @@ class AgenticTranslationService:
             speculative=speculative,
             speculative_profile=speculative_profile,
             translation_profile=translation_profile,
+            required_segments=active_required_segments,
             trace=trace,
         )
         evidence_packets = self._gather_evidence_packets(
@@ -244,6 +263,10 @@ class AgenticTranslationService:
                 "speculative_enabled": bool(speculative),
                 "speculative_profile": speculative_profile,
                 "translation_profile": translation_profile,
+                "required_segments": serialize_required_segments(
+                    active_required_segments
+                ),
+                "required_root_preflight": required_root_preflight,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             },
             "translation_summary": translation_summary,
@@ -285,6 +308,20 @@ class AgenticTranslationService:
             f"- Analysis source: `{recommendation.get('analysis_source', 'unknown')}`",
             f"- Confidence: `{uncertainty.get('confidence_label', 'unknown')}`",
         ]
+        required_segments = _as_list(request.get("required_segments"))
+        if required_segments:
+            phrase_request = request.get("kind") == "phrase"
+            labels: list[str] = []
+            for raw_constraint in required_segments:
+                constraint = _as_mapping(raw_constraint)
+                prefix = (
+                    f"{constraint.get('token_index')}:" if phrase_request else ""
+                )
+                labels.append(
+                    f"{prefix}{constraint.get('segment', '?')}@"
+                    f"{constraint.get('start', '?')}"
+                )
+            lines.append("- Required segments: `" + "`, `".join(labels) + "`")
         rationale = recommendation.get("rationale")
         if rationale:
             lines.append(f"- Recommendation note: {rationale}")
@@ -443,6 +480,7 @@ class AgenticTranslationService:
         speculative: bool,
         speculative_profile: str,
         translation_profile: str,
+        required_segments: Sequence[RequiredSegment],
         trace: list[dict[str, object]],
     ) -> dict[str, dict[str, object]]:
         """Collect deterministic baselines separately for every source."""
@@ -472,6 +510,10 @@ class AgenticTranslationService:
                         translation_profile=translation_profile,
                         use_beam_search=True,
                         with_root_groups=True,
+                        required_segments=[
+                            constraint.word_local()
+                            for constraint in required_segments
+                        ],
                     )
                     continue
                 if self.phrase_service is None:
@@ -490,6 +532,7 @@ class AgenticTranslationService:
                     memory_update=False,
                     use_memory=False,
                     with_root_groups=True,
+                    required_segments=required_segments,
                 )
         return baselines
 

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import argparse
 import sys
 import types
 from types import SimpleNamespace
+
+import pytest
 
 
 def _install_fasttext_shim() -> None:
@@ -49,6 +52,7 @@ _install_fasttext_shim()
 
 from translation import cli as translation_cli
 from translation.agentic_service import AgenticTranslationService
+from translation.segment_constraints import resolve_required_segment_specs
 
 
 class StubRepository:
@@ -58,6 +62,17 @@ class StubRepository:
     These fixtures keep unit tests fast while preserving the same curated tool
     shape: word evidence, accepted clusters, and FNP profile lookups.
     """
+
+    variants = ["solo", "debate"]
+
+    def require_variants(self, variants) -> None:
+        assert all(variant in self.variants for variant in variants)
+
+    def fetch_required_root_presence(self, roots, *, variants=None):
+        return {
+            root: {variant: ["cluster"] for variant in variants or []}
+            for root in roots
+        }
 
     def fetch_word_evidence(self, word: str, *, variants=None, **_kwargs):
         """Return empty residual support unless a test fixture overrides it."""
@@ -598,6 +613,32 @@ def test_agentic_service_passes_blind_flags_to_phrase_baseline() -> None:
     assert service.phrase_service.calls[0]["allow_whole_word"] is False
 
 
+def test_agentic_service_routes_required_segments_to_phrase_baselines() -> None:
+    word_service = StubWordService()
+    phrase_service = StubPhraseService()
+    service = AgenticTranslationService(
+        word_service=word_service,
+        phrase_service=phrase_service,
+    )
+    constraints = resolve_required_segment_specs(
+        "OL DORPHAL MADRIAX",
+        ["0:L", "1:HAL", "2:AX@5"],
+        phrase=True,
+    )
+
+    dossier = service.build_dossier(
+        "OL DORPHAL MADRIAX",
+        kind="phrase",
+        analysis_source="solo",
+        required_segments=constraints,
+    )
+
+    assert phrase_service.calls[0]["required_segments"] == constraints
+    assert dossier["request"]["required_segments"] == [
+        constraint.as_dict() for constraint in constraints
+    ]
+
+
 def test_translation_cli_registers_agentic_translate_command() -> None:
     """Expose agentic-translate through the translation CLI parser."""
 
@@ -648,6 +689,106 @@ def test_agentic_cli_accepts_speculative_toggle() -> None:
 
     assert args.speculative is False
     assert args.translation_profile == "separation_artifact"
+
+
+def test_agentic_cli_accepts_zero_based_phrase_required_segments() -> None:
+    parser = translation_cli.build_parser()
+
+    args = parser.parse_args(
+        [
+            "agentic-translate",
+            "OL DORPHAL MADRIAX",
+            "--require-segment",
+            "0:L",
+            "1:HAL",
+            "2:AX@5",
+        ]
+    )
+
+    assert args.require_segment == [["0:L", "1:HAL", "2:AX@5"]]
+
+
+def test_agentic_required_segment_help_shows_complete_piripsax_split() -> None:
+    from enochian_lm.analysis import cli as enlm_cli
+
+    for parser in (translation_cli.build_parser(), enlm_cli._build_parser()):
+        subparsers = next(
+            action
+            for action in parser._actions
+            if isinstance(action, argparse._SubParsersAction)
+        )
+        command = subparsers.choices["agentic-translate"]
+        help_text = command.format_help()
+
+        assert "PIRIPS -> PIR | IPS" in help_text
+        assert (
+            f"poetry run {command.prog} PIRIPSAX \\\n"
+            "      --require-segment PIR@0 IPS@3 AX@6 \\\n"
+            "      --format json --detail full --pretty"
+        ) in help_text
+        assert "--require-segment AX@6" in help_text
+        assert "--require-segment 1:AX@6" in help_text
+
+        args = parser.parse_args(
+            [
+                "agentic-translate",
+                "PIRIPSAX",
+                "--require-segment",
+                "PIR@0",
+                "IPS@3",
+                "AX@6",
+            ]
+        )
+        constraints = resolve_required_segment_specs(
+            args.text, args.require_segment[0], phrase=False
+        )
+        assert [(part.segment, part.start, part.end) for part in constraints] == [
+            ("PIR", 0, 3),
+            ("IPS", 3, 6),
+            ("AX", 6, 8),
+        ]
+
+
+def test_agentic_required_root_failure_stops_before_service_or_llm(
+    monkeypatch,
+    capsys,
+) -> None:
+    monkeypatch.setattr(translation_cli, "_missing_db_paths", lambda _variants: [])
+    monkeypatch.setattr(
+        translation_cli,
+        "_preflight_required_segments_from_config",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            ValueError("Required root AX is missing")
+        ),
+    )
+    monkeypatch.setattr(
+        translation_cli,
+        "_configure_llm_env",
+        lambda *_args, **_kwargs: pytest.fail("LLM setup must not run"),
+    )
+    monkeypatch.setattr(
+        translation_cli.AgenticTranslationService,
+        "from_config",
+        classmethod(
+            lambda cls, **_kwargs: pytest.fail(
+                "Agentic service construction must not run"
+            )
+        ),
+    )
+
+    args = translation_cli.build_parser().parse_args(
+        [
+            "agentic-translate",
+            "MADRIAX",
+            "--require-segment",
+            "AX@5",
+            "--llm",
+        ]
+    )
+    exit_code = translation_cli.agentic_translate_from_args(args)
+
+    assert exit_code == 2
+    assert "Required root AX is missing" in capsys.readouterr().err
 
 
 def test_agentic_translate_from_args_renders_markdown(monkeypatch, capsys) -> None:

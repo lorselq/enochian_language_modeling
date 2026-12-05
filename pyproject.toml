@@ -39,9 +39,18 @@ pytest = "^9.0.1"
 hyperopt = "^0.2.7"
 setuptools = "<81"
 dotenv = "^0.9.9"
+pandoc = "^2.4"
 
 [tool.poetry.extras]
 wordnet = ["nltk"]
+
+[tool.poetry.group.research.dependencies]
+lingpy = "^2.6.14"
+statsmodels = "^0.14.6"
+jupyterlab = "^4.6.3"
+ipykernel = "^7.3.0"
+jupytext = "^1.19.5"
+matplotlib = "^3.11.1"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
@@ -56,6 +65,7 @@ markers = [
 ]
 
 [tool.poetry.scripts]
+lexical-echoes = "enochian_lm.lexical_echoes.cli:main"
 enochian-build-fasttext = "enochian_lm.root_extraction.tools.train_fasttext_model:main"
 enochian-build-ngram-index = "enochian_lm.root_extraction.utils.build_ngram_sidecar:main"
 enochian-inspect = "enochian_lm.root_extraction.tools.inspect_definitions:main"

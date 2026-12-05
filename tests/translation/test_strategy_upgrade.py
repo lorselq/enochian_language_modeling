@@ -211,6 +211,7 @@ from translation.strategies import (
     extract_definition_candidates,
 )
 from translation.service import SingleWordTranslationService
+from translation.segment_constraints import resolve_required_segment_specs
 
 
 class FakeCandidateFinder:
@@ -1095,6 +1096,126 @@ def test_translate_word_prioritizes_dictionary_exact_candidates() -> None:
     assert lead["analysis_type"] == "dictionary_exact"
     assert lead["meanings"][0]["definition"] == "self"
     assert float(lead["confidence"]) >= 0.98
+
+
+def test_translate_word_drops_constraint_violations_before_llm() -> None:
+    evidence = WordEvidence(
+        word="MADRIAX",
+        variants_queried=["solo"],
+        direct_clusters=[
+            _cluster_record("MADR", "foundation", cluster_id=930),
+            _cluster_record("IAX", "celestial field", cluster_id=931),
+            _cluster_record("AX", "surround", cluster_id=932),
+        ],
+    )
+    repository = FakeRepository(evidence_by_word={"MADRIAX": evidence})
+    repository.fetch_required_root_presence = lambda roots, variants=None: {
+        root: {variant: ["cluster"] for variant in variants or []}
+        for root in roots
+    }
+    llm_calls: list[object] = []
+    service = SingleWordTranslationService(
+        candidate_finder=FakeCandidateFinder(),
+        repository=repository,
+        llm_enabled=True,
+        llm_adapter=lambda *args, **kwargs: llm_calls.append((args, kwargs)),
+    )
+    service._decomposition_engine = FakeDecompositionEngine(
+        [
+            Decomposition(
+                morphs=["MADR", "IAX"],
+                canonicals=["MADR", "IAX"],
+                beam_score=1.0,
+                breakdown={
+                    "segments": [
+                        {"start": 0, "end": 4, "ngram": "MADR"},
+                        {"start": 4, "end": 7, "ngram": "IAX"},
+                    ],
+                    "uncovered": [],
+                    "coverage_ratio": 1.0,
+                    "residual_ratio": 0.0,
+                },
+            )
+        ]
+    )
+    constraints = resolve_required_segment_specs(
+        "MADRIAX",
+        ["AX@5"],
+        phrase=False,
+    )
+
+    result = service.translate_word(
+        "MADRIAX",
+        variants=["solo"],
+        use_beam_search=True,
+        required_segments=constraints,
+        llm=True,
+    )
+
+    assert result["candidates"] == []
+    assert result["required_segments"] == [constraints[0].as_dict()]
+    assert llm_calls == []
+
+
+def test_translate_word_keeps_required_segment_in_production_breakdown_span() -> None:
+    evidence = WordEvidence(
+        word="MADRIAX",
+        variants_queried=["solo"],
+        direct_clusters=[
+            _cluster_record("MAD", "divine purity", cluster_id=933),
+            _cluster_record("RI", "celestial authority", cluster_id=934),
+            _cluster_record("AX", "heavenly domain", cluster_id=935),
+        ],
+    )
+    repository = FakeRepository(evidence_by_word={"MADRIAX": evidence})
+    repository.fetch_required_root_presence = lambda roots, variants=None: {
+        root: {variant: ["cluster"] for variant in variants or []}
+        for root in roots
+    }
+    service = SingleWordTranslationService(
+        candidate_finder=FakeCandidateFinder(),
+        repository=repository,
+        llm_enabled=False,
+    )
+    service._decomposition_engine = FakeDecompositionEngine(
+        [
+            Decomposition(
+                morphs=["MAD", "RI", "AX"],
+                canonicals=["MAD", "RI", "AX"],
+                beam_score=1.0,
+                breakdown={
+                    "segments": [
+                        {"span": [0, 3], "text": "MAD", "ngram": "MAD"},
+                        {"span": [3, 5], "text": "RI", "ngram": "RI"},
+                        {"span": [5, 7], "text": "AX", "ngram": "AX"},
+                    ],
+                    "uncovered": [],
+                    "coverage_ratio": 1.0,
+                    "residual_ratio": 0.0,
+                },
+            )
+        ]
+    )
+    constraints = resolve_required_segment_specs(
+        "MADRIAX",
+        ["AX@5"],
+        phrase=False,
+    )
+
+    result = service.translate_word(
+        "MADRIAX",
+        variants=["solo"],
+        allow_dictionary=False,
+        use_beam_search=True,
+        required_segments=constraints,
+        llm=False,
+    )
+
+    assert [candidate["morphs"] for candidate in result["candidates"]] == [
+        ["MAD", "RI", "AX"]
+    ]
+    assert result["diagnostics"]["decomposition"]["selected"] == 1
+    assert result["required_segments"] == [constraints[0].as_dict()]
 
 
 def test_translate_word_no_dictionary_suppresses_only_dictionary_exact() -> None:
@@ -4330,6 +4451,97 @@ def test_phrase_translation_reuses_repeated_token_results_and_prewarms_evidence(
     assert word_service.translate_calls == ["MIRC"]
     assert len(word_service.prewarm_calls) == 1
     assert "MIRC" in word_service.prewarm_calls[0]
+
+
+def test_phrase_required_segments_route_per_occurrence_and_split_cache_keys(
+    tmp_path: Path,
+) -> None:
+    class _ConstraintAwareWordService(FakeWordService):
+        def __init__(self) -> None:
+            super().__init__(
+                results_by_word={
+                    "MADRIAX": _word_result(
+                        "MADRIAX",
+                        _word_candidate(
+                            "heavens",
+                            analysis_type="compositional",
+                            score=5.0,
+                            confidence=0.8,
+                            morphs=["MAD", "RI", "AX"],
+                        ),
+                    )
+                },
+                dictionary={"mad": {}, "ax": {}},
+            )
+            self.calls: list[list[object]] = []
+
+            class _Repository:
+                variants = ["solo"]
+
+                @staticmethod
+                def require_variants(variants) -> None:
+                    assert list(variants) == ["solo"]
+
+                @staticmethod
+                def fetch_required_root_presence(roots, *, variants=None):
+                    return {
+                        root: {variant: ["cluster"] for variant in variants or []}
+                        for root in roots
+                    }
+
+            self.repository = _Repository()
+
+        def translate_word(self, word: str, **kwargs: object) -> dict[str, object]:
+            self.calls.append(list(kwargs.get("required_segments") or []))
+            return super().translate_word(word, **kwargs)
+
+    word_service = _ConstraintAwareWordService()
+    service = PhraseTranslationService(
+        word_service=word_service,
+        memory_repository=TranslationMemoryRepository(
+            tmp_path / "required-segment-cache.sqlite3"
+        ),
+    )
+    constraints = resolve_required_segment_specs(
+        "MADRIAX MADRIAX",
+        ["0:AX@5", "1:MAD"],
+        phrase=True,
+    )
+
+    service.translate_phrase(
+        "MADRIAX MADRIAX",
+        required_segments=constraints,
+        llm=False,
+    )
+
+    assert len(word_service.calls) == 2
+    assert [row.segment for row in word_service.calls[0]] == ["AX"]
+    assert [row.segment for row in word_service.calls[1]] == ["MAD"]
+    assert all(row.token_index == 0 for call in word_service.calls for row in call)
+
+
+def test_phrase_required_segments_rebase_across_clause_boundaries() -> None:
+    constraints = resolve_required_segment_specs(
+        "OL; DORPHAL: MADRIAX",
+        ["0:L", "1:HAL", "2:AX@5"],
+        phrase=True,
+    )
+
+    grouped = PhraseTranslationService._required_segments_by_clause(
+        ["OL", "DORPHAL", "MADRIAX"],
+        constraints,
+    )
+
+    assert [[row.token_index for row in clause] for clause in grouped] == [
+        [0],
+        [0],
+        [0],
+    ]
+    assert [[row.segment for row in clause] for clause in grouped] == [
+        ["L"],
+        ["HAL"],
+        ["AX"],
+    ]
 
 
 def test_phrase_translation_memory_accumulates_repeated_provisional_reads(tmp_path: Path) -> None:
@@ -7726,6 +7938,64 @@ def test_translation_cli_accepts_plural_no_whole_words_alias_for_word() -> None:
     args = parser.parse_args(["translate-word", "OL", "--no-whole-words"])
 
     assert args.allow_whole_word is False
+
+
+def test_translation_cli_accepts_multiple_required_word_segments() -> None:
+    parser = translation_cli.build_parser()
+
+    args = parser.parse_args(
+        [
+            "translate-word",
+            "MADRIAX",
+            "--require-segment",
+            "MAD",
+            "AX@5",
+        ]
+    )
+
+    assert args.require_segment == [["MAD", "AX@5"]]
+
+
+def test_translate_word_required_root_failure_stops_before_service_or_llm(
+    monkeypatch,
+    capsys,
+) -> None:
+    monkeypatch.setattr(translation_cli, "_missing_db_paths", lambda _variants: [])
+    monkeypatch.setattr(
+        translation_cli,
+        "_preflight_required_segments_from_config",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            ValueError("Required root AX is missing")
+        ),
+    )
+    monkeypatch.setattr(
+        translation_cli,
+        "_configure_llm_env",
+        lambda *_args, **_kwargs: pytest.fail("LLM setup must not run"),
+    )
+    monkeypatch.setattr(
+        translation_cli.SingleWordTranslationService,
+        "from_config",
+        classmethod(
+            lambda cls, **_kwargs: pytest.fail(
+                "Word service construction must not run"
+            )
+        ),
+    )
+
+    args = translation_cli.build_parser().parse_args(
+        [
+            "translate-word",
+            "MADRIAX",
+            "--require-segment",
+            "AX@5",
+            "--llm",
+        ]
+    )
+    exit_code = translation_cli.translate_word_from_args(args)
+
+    assert exit_code == 2
+    assert "Required root AX is missing" in capsys.readouterr().err
 
 
 def test_translation_cli_accepts_no_dictionary_for_word_and_phrase() -> None:

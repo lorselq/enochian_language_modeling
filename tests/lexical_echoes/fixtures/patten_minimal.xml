@@ -1,0 +1,64 @@
+<TEI xmlns="http://www.tei-c.org/ns/1.0">
+  <teiHeader>
+    <fileDesc>
+      <titleStmt>
+        <title>The calender of Scripture. 1575.</title>
+        <author>Patten, William, fl. 1548-1580.</author>
+      </titleStmt>
+      <editionStmt>
+        <edition><date>1575</date></edition>
+      </editionStmt>
+      <publicationStmt>
+        <publisher>Text Creation Partnership</publisher>
+        <idno type="DLPS">A09165</idno>
+        <idno type="STC">STC 19476</idno>
+        <availability>
+          <p>Creative Commons 0 1.0 Universal</p>
+        </availability>
+      </publicationStmt>
+      <sourceDesc>
+        <biblFull>
+          <titleStmt><title>The calender of Scripture.</title></titleStmt>
+          <publicationStmt><date>1575</date></publicationStmt>
+        </biblFull>
+      </sourceDesc>
+    </fileDesc>
+    <encodingDesc>
+      <projectDesc>
+        <p>Created by converting TCP files to TEI P5 using tcp2tei.xsl.</p>
+      </projectDesc>
+    </encodingDesc>
+  </teiHeader>
+  <text xml:lang="eng">
+    <body>
+      <div type="text">
+        <pb facs="tcp:14584:5"/>
+        <pb n="1" facs="tcp:14584:5"/>
+        <head>The Calender of Scripture.</head>
+        <div type="entry">
+          <head>Aa.</head>
+          <div type="subentry">
+            <head><seg rend="decorInit">A</seg>Abaoth.</head>
+            <p>Hebraicum. Arquerius. Maxilla: A cheek bone.</p>
+          </div>
+          <div type="subentry">
+            <head>Aalee. Aalac.</head>
+            <p><hi>Heb.</hi> Mille: A thousand.</p>
+          </div>
+          <div type="subentry">
+            <head>Aalee. Aalac.</head>
+            <p>A deliberately separate source entry with the same head.</p>
+          </div>
+          <div type="subentry">
+            <head>Ab<gap reason="illegible" resp="#APEX" extent="1+ letters" data-extra="kept"><desc>•…</desc></gap>don.<g ref="char:punc">▪</g><mystery rend="test">?</mystery></head>
+            <p>Gap-bearing entry.</p>
+          </div>
+          <div type="subentry">
+            <head><unclear>Aën</unclear>.</head>
+            <p>Græc. Unicode survives unchanged.</p>
+          </div>
+        </div>
+      </div>
+    </body>
+  </text>
+</TEI>

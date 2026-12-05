@@ -77,6 +77,22 @@ poetry run enlm translate-word NAZPSAD \
   --top-k 5
 ```
 
+Require literal decomposition spans with the repeatable `--require-segment`
+option. Offsets are zero-based and are only needed when the substring occurs
+more than once:
+
+```bash
+poetry run enlm translate-word MADRIAX --variant solo \
+  --require-segment MAD AX@5
+```
+
+Every constrained span must remain one morph: `AX@5` rejects both `A + X` and
+larger pieces such as `IAX`. Before decomposition or LLM setup, each required
+root must exist in every selected insights database or in the enabled canonical
+runtime dictionary. `--no-dictionary` makes accepted database evidence
+mandatory. Missing roots terminate with status `2`; smaller substrings and raw
+non-canon dictionary rows do not count.
+
 ### Translation CLI entry point
 
 ```bash

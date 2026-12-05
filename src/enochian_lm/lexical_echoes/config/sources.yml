@@ -1,0 +1,410 @@
+schema_version: 1
+sources:
+  - source_id: leme_patten_1575
+    source_metadata:
+      title: William Patten, The Calender of Scripture
+      author: William Patten
+      source_category: historical_lexicon
+      language: English
+      language_variety: Early Modern English
+      dating:
+        exact_year: 1575
+        period: null
+      identifiers:
+        tcp: A09165
+        stc: "19476"
+      form_classification: unknown
+      orthography_notes: null
+    historical_evidence:
+      dee:
+        competence: unknown
+        exposure:
+          - unknown
+        evidence_basis: []
+      kelley:
+        competence: unknown
+        exposure:
+          - unknown
+        evidence_basis: []
+    experimental_design:
+      evidence_tier: tier_1
+      source_role: historically_proximate
+      rationale: >-
+        Primary planned comparison source for Renaissance biblical proper names;
+        this tier does not imply historical exposure or linguistic competence.
+    artifacts:
+      - artifact_id: eebo_tcp_tei_xml
+        label: EEBO-TCP TEI XML transcription
+        provider: EEBO-TCP
+        artifact_format: tei_xml
+        artifact_url: >-
+          https://raw.githubusercontent.com/textcreationpartnership/A09165/0427403fa2cccbaed3a6d900b1303bade30d4de2/A09165.xml
+        license: CC0-1.0
+        upstream_version: 0427403fa2cccbaed3a6d900b1303bade30d4de2
+        artifact_name: A09165.xml
+        checksum: sha256:995c2445b7998473023847e1602a682fa5eb766c00f3a3e5019c5448e9de577d
+        primary_for_import: true
+        access_method: direct_download
+        importer_version: "1"
+        notes: >-
+          Pinned TEI P5 lossless XML transcription intended as the canonical
+          parser input.
+      - artifact_id: leme_representation
+        label: LEME representation
+        provider: Lexicons of Early Modern English (LEME)
+        artifact_format: plain_text
+        artifact_url: https://leme.library.utoronto.ca/plainText/lexicon0140.txt
+        license: CC-BY-4.0
+        upstream_version: 1.0-2019
+        artifact_name: lexicon0140.txt
+        checksum: sha256:ded8ae1506f22dba860dc4be405985a1a8e4f6b653b130478ca5691c6e981aa4
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: >-
+          Secondary representation for bibliography, cross-checking, and
+          validation. It is not an independent historical comparison source.
+
+  - source_id: eebo_tcp_pre1584_english
+    source_metadata:
+      title: EEBO-TCP Phase 1 English texts published no later than 1583
+      author: null
+      source_category: historical_print_corpus
+      language: English
+      language_variety: Early Modern English
+      dating:
+        exact_year: null
+        period:
+          label: eligible publication dates
+          start_year: 1473
+          end_year: 1583
+      identifiers:
+        ota: "10.5287/bodleian:s4655h719"
+        tcp: phase_1
+      form_classification: surface_form
+      orthography_notes: Diplomatic TCP spellings are retained; no u/v or i/j modernization is applied.
+    historical_evidence:
+      dee:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+      kelley:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+    experimental_design:
+      evidence_tier: tier_2
+      source_role: historically_plausible
+      rationale: >-
+        Contemporary English print environment constrained to publication dates
+        no later than 1583; corpus membership does not imply direct exposure.
+    artifacts:
+      - artifact_id: tcp_metadata_index
+        label: EEBO-TCP text metadata index
+        provider: Text Creation Partnership
+        artifact_format: csv
+        artifact_url: https://raw.githubusercontent.com/textcreationpartnership/Texts/c8ff5cf9a08a7b003032bf63f6b91cabec4254bb/TCP.csv
+        license: CC0-1.0
+        upstream_version: c8ff5cf9a08a7b003032bf63f6b91cabec4254bb
+        artifact_name: TCP.csv
+        checksum: sha256:6e9498e2666004fc13e00d28996d15c05237b6193c9233b2c145132a3b62bfee
+        primary_for_import: true
+        access_method: direct_download
+        importer_version: "1"
+        notes: Official public index used to determine publication-date eligibility.
+      - artifact_id: tcp_phase1_2001
+        label: EEBO-TCP Phase 1 TEI P3 bulk part 2001
+        provider: Oxford University Research Archive
+        artifact_format: zip
+        artifact_url: https://ora.ox.ac.uk/objects/uuid:ad7da8fc-cd8e-4637-8b7c-99498436dbaa/files/m0c6e4a2e57e839f644877b00ca948e09
+        license: ODC-PDDL-1.0
+        upstream_version: ora-version-1-2015
+        artifact_name: eebo_tcp_phase1_2001.zip
+        checksum: sha256:3ce8b9e70d2cced7f48aadeaa3cc16ed8624604be194263885e12eac4fb09a12
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: One immutable part of the official Version 1 bulk release.
+      - artifact_id: tcp_phase1_2002
+        label: EEBO-TCP Phase 1 TEI P3 bulk part 2002
+        provider: Oxford University Research Archive
+        artifact_format: zip
+        artifact_url: https://ora.ox.ac.uk/objects/uuid:ad7da8fc-cd8e-4637-8b7c-99498436dbaa/files/me68b0ae9f094b156be4f7ab64ca923e7
+        license: ODC-PDDL-1.0
+        upstream_version: ora-version-1-2015
+        artifact_name: eebo_tcp_phase1_2002.zip
+        checksum: sha256:f3c4e258dc2dffc6ed51cdd6ac1d574b695092c852ac559484d846c79a4e72de
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: One immutable part of the official Version 1 bulk release.
+      - artifact_id: tcp_phase1_2003
+        label: EEBO-TCP Phase 1 TEI P3 bulk part 2003
+        provider: Oxford University Research Archive
+        artifact_format: zip
+        artifact_url: https://ora.ox.ac.uk/objects/uuid:ad7da8fc-cd8e-4637-8b7c-99498436dbaa/files/me82c6a4e55b579471a1cf4385735f074
+        license: ODC-PDDL-1.0
+        upstream_version: ora-version-1-2015
+        artifact_name: eebo_tcp_phase1_2003.zip
+        checksum: sha256:5baa50de563be04a46c9f3dac075d8f4b6891e07747bd2ee2bab2c517b1a80c2
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: One immutable part of the official Version 1 bulk release.
+      - artifact_id: tcp_phase1_2004
+        label: EEBO-TCP Phase 1 TEI P3 bulk part 2004
+        provider: Oxford University Research Archive
+        artifact_format: zip
+        artifact_url: https://ora.ox.ac.uk/objects/uuid:ad7da8fc-cd8e-4637-8b7c-99498436dbaa/files/mfd7f90b07ef0af3356e4076941a3d2dc
+        license: ODC-PDDL-1.0
+        upstream_version: ora-version-1-2015
+        artifact_name: eebo_tcp_phase1_2004.zip
+        checksum: sha256:94a84928ec405ae82fc403449392057cae1ef7fd9a9db0d19b9720ebc100fecd
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: One immutable part of the official Version 1 bulk release.
+      - artifact_id: tcp_phase1_2005
+        label: EEBO-TCP Phase 1 TEI P3 bulk part 2005
+        provider: Oxford University Research Archive
+        artifact_format: zip
+        artifact_url: https://ora.ox.ac.uk/objects/uuid:ad7da8fc-cd8e-4637-8b7c-99498436dbaa/files/m6d37c49cbf0f139ee0f43c22cd3baed9
+        license: ODC-PDDL-1.0
+        upstream_version: ora-version-1-2015
+        artifact_name: eebo_tcp_phase1_2005.zip
+        checksum: sha256:f7c954e0f6408a3cf9702fb39adb992b0b04dc10f04d11a0593b21f594a2bd0e
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: One immutable part of the official Version 1 bulk release.
+      - artifact_id: tcp_phase1_2006
+        label: EEBO-TCP Phase 1 TEI P3 bulk part 2006
+        provider: Oxford University Research Archive
+        artifact_format: zip
+        artifact_url: https://ora.ox.ac.uk/objects/uuid:ad7da8fc-cd8e-4637-8b7c-99498436dbaa/files/mac8364cdac2acc34ba94c9f799de486c
+        license: ODC-PDDL-1.0
+        upstream_version: ora-version-1-2015
+        artifact_name: eebo_tcp_phase1_2006.zip
+        checksum: sha256:3293a70659fe6ed0eefaeef5abab364b4270de0e6b5ef2bddba2fb068411104f
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: One immutable part of the official Version 1 bulk release.
+      - artifact_id: tcp_phase1_2007
+        label: EEBO-TCP Phase 1 TEI P3 bulk part 2007
+        provider: Oxford University Research Archive
+        artifact_format: zip
+        artifact_url: https://ora.ox.ac.uk/objects/uuid:ad7da8fc-cd8e-4637-8b7c-99498436dbaa/files/ma090134676af9d5f743a62d609a717fc
+        license: ODC-PDDL-1.0
+        upstream_version: ora-version-1-2015
+        artifact_name: eebo_tcp_phase1_2007.zip
+        checksum: sha256:aecde241a1130a0942e653b2051a2656bb036922aec9c17e8b252a21260cca53
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: One immutable part of the official Version 1 bulk release.
+      - artifact_id: tcp_phase1_2008
+        label: EEBO-TCP Phase 1 TEI P3 bulk part 2008
+        provider: Oxford University Research Archive
+        artifact_format: zip
+        artifact_url: https://ora.ox.ac.uk/objects/uuid:ad7da8fc-cd8e-4637-8b7c-99498436dbaa/files/mfa33715c5dcc1c0af024480a5a75a652
+        license: ODC-PDDL-1.0
+        upstream_version: ora-version-1-2015
+        artifact_name: eebo_tcp_phase1_2008.zip
+        checksum: sha256:1241ac17684985a8a081c0f44fb70f2a57c94b3e4f63e9778bd90e05cf6c488b
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: One immutable part of the official Version 1 bulk release.
+      - artifact_id: tcp_phase1_2009
+        label: EEBO-TCP Phase 1 TEI P3 bulk part 2009
+        provider: Oxford University Research Archive
+        artifact_format: zip
+        artifact_url: https://ora.ox.ac.uk/objects/uuid:ad7da8fc-cd8e-4637-8b7c-99498436dbaa/files/mbb841a2f6512940a3b821cedc2516064
+        license: ODC-PDDL-1.0
+        upstream_version: ora-version-1-2015
+        artifact_name: eebo_tcp_phase1_2009.zip
+        checksum: sha256:1ea0ed563b3e06639738acf132357604f8015d38188eb2d470d327f00b59dbcf
+        primary_for_import: false
+        access_method: direct_download
+        importer_version: "1"
+        notes: One immutable part of the official Version 1 bulk release.
+
+  - source_id: leme_salesbury_1547
+    source_metadata:
+      title: William Salesbury, A Dictionary in Englyshe and Welshe
+      author: William Salesbury
+      source_category: historical_bilingual_dictionary
+      language: Welsh
+      language_variety: sixteenth-century Welsh
+      dating:
+        exact_year: 1547
+        period: null
+      identifiers:
+        stc: "21616"
+        leme: "62"
+        tspace: "1807/99183"
+      form_classification: lemma
+      orthography_notes: Welsh headword spellings and source markup are retained without modernization.
+    historical_evidence:
+      dee:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+      kelley:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+    experimental_design:
+      evidence_tier: tier_1
+      source_role: historically_proximate
+      rationale: >-
+        A period Welsh-English dictionary used as an independent Welsh source arm;
+        the role does not claim Dee or Kelley consulted this work.
+    artifacts:
+      - artifact_id: leme_xml
+        label: LEME XML-encoded Salesbury transcription
+        provider: University of Toronto TSpace / LEME
+        artifact_format: xml
+        artifact_url: https://utoronto.scholaris.ca/server/api/core/bitstreams/10300176-0c9b-4d1e-8eed-a0d410432cb9/content
+        license: CC-BY-4.0
+        upstream_version: tspace-1807-99183-2020
+        artifact_name: salesbury_1547.xml
+        checksum: sha256:73eb52ff30ddefcbaa3683fe538402a345f0e407109cab3509cebf637494af61
+        primary_for_import: true
+        access_method: direct_download
+        importer_version: "1"
+        notes: Structured artifact containing 7,019 explicit wordentry/form/xpln records.
+
+  - source_id: stephanus_tr_1550_greek
+    source_metadata:
+      title: Robert Estienne, Novum Testamentum Graece
+      author: Robert Estienne
+      source_category: historical_biblical_text
+      language: Greek
+      language_variety: Koine Greek in the Stephanus 1550 edition
+      dating:
+        exact_year: 1550
+        period: null
+      identifiers:
+        edition: stephanus_1550
+      form_classification: surface_form
+      orthography_notes: Native Greek surface forms are retained; Latin transliteration is a separate comparison view.
+    historical_evidence:
+      dee:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+      kelley:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+    experimental_design:
+      evidence_tier: tier_2
+      source_role: historically_plausible
+      rationale: Period-specific Greek New Testament source arm; no direct-exposure claim is made.
+    artifacts:
+      - artifact_id: stephanus_unicode_zip
+        label: Pinned Stephanus 1550 Unicode transcription repository archive
+        provider: Byzantine Text / Maurice A. Robinson
+        artifact_format: zip
+        artifact_url: https://codeload.github.com/byztxt/greektext-stephens/zip/4314af2042d9e77b2ce5c1c86d0c49325dd81684
+        license: Public-Domain
+        upstream_version: 4314af2042d9e77b2ce5c1c86d0c49325dd81684
+        artifact_name: greektext_stephanus_1550.zip
+        checksum: sha256:37c5b2963a251e6232cb27e1ca107487c54935a927e03ee7de4571a26c3de31c
+        primary_for_import: true
+        access_method: direct_download
+        importer_version: "1"
+        notes: Repository README identifies the text as Robert Estienne's 1550 Textus Receptus.
+
+  - source_id: vulgate_latin_proxy_v1
+    source_metadata:
+      title: Clementine Vulgate 1598 digital textual-tradition proxy
+      author: null
+      source_category: biblical_text_proxy
+      language: Latin
+      language_variety: Biblical Latin, Clementine tradition
+      dating:
+        exact_year: 1598
+        period: null
+      identifiers:
+        ebible: latVUC
+      form_classification: surface_form
+      orthography_notes: Surface spellings are retained; this later edition is not presented as Dee's or Kelley's copy.
+    historical_evidence:
+      dee:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+      kelley:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+    experimental_design:
+      evidence_tier: tier_3
+      source_role: textual_tradition_proxy
+      rationale: Broad biblical Latin comparison arm using an explicitly later Clementine textual proxy.
+    artifacts:
+      - artifact_id: ebible_usfm_zip
+        label: eBible Clementine Vulgate USFM archive
+        provider: eBible.org
+        artifact_format: zip
+        artifact_url: https://ebible.org/Scriptures/latVUC_usfm.zip
+        license: Public-Domain
+        upstream_version: source-date-2025-12-12
+        artifact_name: latVUC_usfm.zip
+        checksum: sha256:0ed518ec26617ff80e1d2d9c4562b5a6a0cc79613e72839aa96769453f13e79f
+        primary_for_import: true
+        access_method: direct_download
+        importer_version: "1"
+        notes: >-
+          Public-domain eBible artifact generated from source files dated
+          2025-12-12; the archive identifies a 1598 Clementine text with an
+          1880 Glossa Ordinaria tradition. Footnotes are excluded from tokens.
+
+  - source_id: oshb_hebrew_proxy_v1
+    source_metadata:
+      title: Open Scriptures Hebrew Bible v2.2
+      author: null
+      source_category: biblical_text_proxy
+      language: Hebrew
+      language_variety: Masoretic Hebrew in the Westminster Leningrad Codex transcription
+      dating:
+        exact_year: null
+        period:
+          label: Leningrad Codex textual basis
+          start_year: 1008
+          end_year: 1009
+      identifiers:
+        oshb: v2.2
+        wlc: "4.20"
+      form_classification: surface_form
+      orthography_notes: Pointed and unpointed written forms are retained; transliteration does not claim Renaissance pronunciation.
+    historical_evidence:
+      dee:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+      kelley:
+        competence: unknown
+        exposure: [unknown]
+        evidence_basis: []
+    experimental_design:
+      evidence_tier: tier_3
+      source_role: textual_tradition_proxy
+      rationale: Hebrew textual-language proxy; it is not evidence of a specific historical edition used by Dee or Kelley.
+    artifacts:
+      - artifact_id: oshb_v2_2_zip
+        label: Open Scriptures Hebrew Bible v2.2 OSIS archive
+        provider: Open Scriptures
+        artifact_format: zip
+        artifact_url: https://github.com/openscriptures/morphhb/releases/download/v.2.2/OSHB-v.2.2.zip
+        license: CC-BY-4.0
+        upstream_version: v.2.2-6a5db284c715c18b239422e57bb89684e6a19f00
+        artifact_name: OSHB-v.2.2.zip
+        checksum: sha256:02f8711a4bd6ee322e7009beae158a51a63ca61ec4e90250ae261149c616c399
+        primary_for_import: true
+        access_method: direct_download
+        importer_version: "1"
+        notes: OSHB morphology is CC BY 4.0; the underlying Westminster Leningrad Codex text is public domain.

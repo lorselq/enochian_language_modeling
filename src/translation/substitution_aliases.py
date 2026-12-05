@@ -95,9 +95,9 @@ def collect_lookup_substitution_rules(
                 continue
             direction = str(raw_alternate.get("direction") or "").strip().lower()
             target = str(raw_alternate.get("value") or "").strip().upper()
-            if direction in {"from", "both"}:
+            if direction in {"canon_to_alternate", "both"}:
                 _add_rule(canonical, target)
-            if direction in {"to", "both"}:
+            if direction in {"alternate_to_canon", "both"}:
                 _add_rule(target, canonical)
     return tuple(rules)
 

@@ -3,19 +3,19 @@
     "from": "pirg",
     "to": "prg",
     "confidence": "high",
-    "direction": "from"
+    "direction": "both"
   },
   {
     "from": "purg",
     "to": "prg",
     "confidence": "high",
-    "direction": "from"
+    "direction": "both"
   },
   {
     "from": "na",
     "to": "enai",
     "confidence": "low",
-    "direction": "to"
+    "direction": "canon_to_alternate"
   },
   {
     "from": "qu",

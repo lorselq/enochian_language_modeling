@@ -24,6 +24,7 @@ from .decomposition import (
     enumerate_attested_segmentations_with_diagnostics,
 )
 from .repository import WordEvidence
+from .segment_constraints import RequiredSegment
 from .profiles import (
     TranslationProfile,
     apply_profile_preferred_meanings,
@@ -100,6 +101,7 @@ def build_speculative_candidates(
     evidence_mode: str,
     profile: SpeculativeProfile = DEFAULT_SPECULATIVE_PROFILE,
     translation_profile: TranslationProfile | None = None,
+    required_segments: Sequence[RequiredSegment] | None = None,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     """Return bounded speculative candidates plus diagnostics.
 
@@ -121,6 +123,7 @@ def build_speculative_candidates(
         max_partial_per_index=DEFAULT_MAX_PARTIAL_PER_INDEX,
         max_full_segmentations=DEFAULT_MAX_FULL_SEGMENTATIONS,
         min_piece_len=1,
+        required_segments=required_segments,
     )
     segmentations = [
         segmentation
