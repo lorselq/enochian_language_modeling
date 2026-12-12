@@ -103,6 +103,65 @@ poetry run enochian-interpret translate-word NAZPSAD
 poetry run enochian-interpret translate-word NAZPSAD --format json --pretty
 ```
 
+### English to Enochian with `enochianify`
+
+```bash
+poetry run enochianify "sword"
+poetry run enochianify "was" --sense "singular past tense of to be" --altproposals 2
+poetry run enochianify "telephone"
+poetry run enochianify "seal" --altsenses 2
+poetry run enochianify "a feeling that is a mixture of joy and sadness" --local
+poetry run enochianify "seal" --sense "marine mammal" --altproposals 2 --output "reports/seal.txt"
+```
+
+Run `poetry install` after updating an existing checkout to register the command.
+The default database is the configured solo insights database. Use `--db PATH`
+to select another insights database. The command reads canonical dictionary
+entries and accepted root glosses, and uses accepted subtraction glosses when
+the view is available. It sends shortlisted glosses and citations to the
+selected model. It uses the local model configured in `.env_local` by default.
+Use `--local` to select it explicitly or `--remote` to use `.env_remote`.
+Existing scripts can use `--llm-mode local` or `--llm-mode remote`.
+Use one backend selector per command.
+
+Progress updates go to stderr. They show evidence lookup, the current model
+stage, and elapsed time while the model is responding. The result goes to stdout.
+Use `--output PATH` to also save the report as UTF-8 text. The command creates
+missing parent directories and replaces an existing file at that path. If the
+save fails, the report still appears on stdout and the command exits `2`.
+
+An exact canonical match leads the results. For new forms, the model can
+compare literal compounds, metaphorical compounds, and kennings. Supported
+kennings lead when their meaning fits as well as the alternatives. The model
+reviews generated finalists, and the command keeps independently validated
+results if another candidate's review fails.
+
+For a linked kenning, the model proposes a figurative image and its English
+components. The command searches the selected database for words with those
+senses, combines them using a cited connector pattern, and sends the results
+through model review. The model can also draw on transparent compounds in
+other languages. It glosses their components in English and can suggest
+related images when a literal component is missing from the database. The
+command tests combinations of accepted roots for these components and for
+the target's essential features. Review checks the resulting meaning, the
+placement evidence, and any distinctions that remain implicit. Ordinary
+English articles and noun inflections carry little weight. An explicit count
+like *two trees* remains part of the requested meaning. When there is no full
+recommendation, the result can include reviewed approximations and the
+closest database matches. Both show what meaning is still missing.
+
+The command defaults to one English sense and one recommended Enochian form.
+Use `--altsenses N` to explore up to N additional English senses. Use
+`--altproposals N` to see up to N additional evidence-backed forms per sense.
+The flags can be combined. `--sense` limits translation to the specified
+meaning or usage context. The command asks for clarification in an interactive
+terminal only when needed. The exit status is `0` when at least
+one recommendation is available, `1` when the search yields none, and `2`
+when a command, database, or model error occurs or clarification is required.
+If the model's compose reply remains invalid, the command can still review
+and return supported forms, with a diagnostic on stderr when proposals
+are unavailable.
+
 ## Output formats
 
 ### Text format (default)

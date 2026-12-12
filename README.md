@@ -306,6 +306,7 @@ The installed public entry points are:
 | `poetry run enochian-analysis` | Launch interactive root or remainder extraction |
 | `poetry run enochian-inspect <word>` | Compare a dictionary word with semantic neighbors |
 | `poetry run enochian-interpret ...` | Interpret text or translate words/phrases/dossiers |
+| `poetry run enochianify "sword"` | Translate an English word or concept into an Enochian form |
 | `poetry run enlm ...` | Run analytics, reports, lookup, and the shared translation commands |
 | `poetry run find-ngram <ngram>` | Lightweight dictionary substring lookup |
 | `poetry run enochian-apply-analytics` | Preview or apply analytics notes to accepted glosses |

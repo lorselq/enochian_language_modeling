@@ -71,6 +71,7 @@ enochian-build-ngram-index = "enochian_lm.root_extraction.utils.build_ngram_side
 enochian-inspect = "enochian_lm.root_extraction.tools.inspect_definitions:main"
 enochian-analysis = "enochian_lm.root_extraction.main:main"
 enochian-interpret = "translation.cli:main"
+enochianify = "translation.enochianify_cli:main"
 enochian-apply-analytics = "enochian_lm.root_extraction.scripts.apply_analytics_updates:main"
 enlm = "enochian_lm.analysis.cli:main"
 find-ngram = "enochian_lm.analysis.find_ngram_cli:main"

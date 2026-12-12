@@ -699,6 +699,7 @@ class QueryModelTool(BaseTool):
         if self._stream_response:
             _consume_current_stream(show_spinner=True)
 
+        log_stream_warnings = self.progress_style != "silent" or self._progress_callback is None
         if stream_error is not None:
             # OpenAI-compatible servers can accept a streaming request and then
             # report an SSE error after emitting some text. LM Studio does this
@@ -711,12 +712,13 @@ class QueryModelTool(BaseTool):
             )
             interrupted_state["partial_char_count"] = len(response_text)
             self._emit_progress_event(interrupted_state)
-            logger.warning(
-                "Streaming response failed after %d characters; retrying "
-                "with a fresh streamed request: %s",
-                len(response_text),
-                stream_error,
-            )
+            if log_stream_warnings:
+                logger.warning(
+                    "Streaming response failed after %d characters; retrying "
+                    "with a fresh streamed request: %s",
+                    len(response_text),
+                    stream_error,
+                )
 
         # 6) Retry an interrupted or content-free response as a fresh stream.
         # The user can see each partial attempt, but only a complete attempt is
@@ -784,12 +786,13 @@ class QueryModelTool(BaseTool):
                     )
                 except Exception as exc:
                     last_recovery_error = exc
-                    logger.warning(
-                        "Stream recovery attempt %d/%d could not start: %s",
-                        recovery_attempt,
-                        recovery_attempts,
-                        exc,
-                    )
+                    if log_stream_warnings:
+                        logger.warning(
+                            "Stream recovery attempt %d/%d could not start: %s",
+                            recovery_attempt,
+                            recovery_attempts,
+                            exc,
+                        )
                     failure_state = _snapshot()
                     failure_state["state"] = "stream recovery connection failed"
                     failure_state["warning"] = f"{type(exc).__name__}: {exc}"
@@ -809,14 +812,14 @@ class QueryModelTool(BaseTool):
                     )
                     interrupted_state["partial_char_count"] = len(response_text)
                     self._emit_progress_event(interrupted_state)
-                    logger.warning(
-                        "Stream recovery attempt %d/%d failed after %d "
-                        "characters: %s",
-                        recovery_attempt,
-                        recovery_attempts,
-                        len(response_text),
-                        stream_error,
-                    )
+                    if log_stream_warnings:
+                        logger.warning(
+                            "Stream recovery attempt %d/%d failed after %d characters: %s",
+                            recovery_attempt,
+                            recovery_attempts,
+                            len(response_text),
+                            stream_error,
+                        )
                     continue
 
                 if not response_text:
@@ -827,11 +830,12 @@ class QueryModelTool(BaseTool):
                     failure_state["state"] = "stream recovery returned no content"
                     failure_state["warning"] = str(last_recovery_error)
                     self._emit_progress_event(failure_state)
-                    logger.warning(
-                        "Stream recovery attempt %d/%d returned no text content",
-                        recovery_attempt,
-                        recovery_attempts,
-                    )
+                    if log_stream_warnings:
+                        logger.warning(
+                            "Stream recovery attempt %d/%d returned no text content",
+                            recovery_attempt,
+                            recovery_attempts,
+                        )
                     continue
 
                 recovered = True

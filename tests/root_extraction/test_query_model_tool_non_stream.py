@@ -184,7 +184,7 @@ def test_query_model_tool_compact_stream_keeps_first_chunk(monkeypatch) -> None:
     )
 
 
-def test_query_model_tool_recovers_from_midstream_provider_error(monkeypatch) -> None:
+def test_query_model_tool_recovers_from_midstream_provider_error(monkeypatch, caplog) -> None:
     """Discard a partial stream and retry the prompt with another stream."""
 
     calls: list[dict[str, object]] = []
@@ -264,6 +264,7 @@ def test_query_model_tool_recovers_from_midstream_provider_error(monkeypatch) ->
         and event.get("partial_char_count") == 10
         for event in events
     )
+    assert "Streaming response failed after" not in caplog.text
     assert any(
         event.get("state") == "recovered with streamed response"
         and event.get("char_count") == 22

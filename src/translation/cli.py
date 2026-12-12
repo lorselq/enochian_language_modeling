@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import threading
@@ -69,9 +70,9 @@ class TranslationCLIProgressRenderer:
     ETA reporting where the pipeline actually has enough information.
     """
 
-    def __init__(self, stream = None, *, clock = None) -> None:
+    def __init__(self, stream=None, *, clock=None, overwrite: bool = True) -> None:
         self.stream = stream or sys.stderr
-        self._is_tty = bool(getattr(self.stream, "isatty", lambda: False)())
+        self._overwrite_line = overwrite and bool(getattr(self.stream, "isatty", lambda: False)())
         self._active = False
         self._clock = clock or time.monotonic
         started = self._clock()
@@ -285,6 +286,15 @@ class TranslationCLIProgressRenderer:
             )
             self._write(line, final=True)
 
+    def end_line(self) -> None:
+        """Leave the status line before a prompt or an error."""
+        self.stop_heartbeat()
+        with self._lock:
+            if self._active:
+                self.stream.write("\n")
+                self.stream.flush()
+                self._active = False
+
     @staticmethod
     def _phase_label(phase: str) -> str:
         if phase == "consensus":
@@ -343,19 +353,26 @@ class TranslationCLIProgressRenderer:
 
     def _compose_line(self, message: str, extras: Sequence[str]) -> str:
         visible_extras = [item for item in extras if item]
-        if not visible_extras:
-            return message
+        if not self._overwrite_line:
+            return " | ".join([message, *visible_extras])
+        columns = shutil.get_terminal_size(fallback=(120, 20)).columns
+        try:
+            stream_columns = os.get_terminal_size(self.stream.fileno()).columns
+        except (AttributeError, OSError, ValueError):
+            stream_columns = 0
+        width = max(1, min(columns, stream_columns or columns) - 1)
         suffix = " | ".join(visible_extras)
-        if not self._is_tty:
-            return f"{message} | {suffix}"
-        width = shutil.get_terminal_size(fallback=(120, 20)).columns
-        if len(message) + len(suffix) + 1 < width:
-            padding = width - len(message) - len(suffix) - 1
-            return f"{message}{' ' * padding}{suffix}"
-        return f"{message} | {suffix}"
+        while len(visible_extras) > 1 and len(message) + len(suffix) + 1 > width:
+            visible_extras.pop(0)
+            suffix = " | ".join(visible_extras)
+        if suffix and len(suffix) + 2 <= width:
+            message_width = width - len(suffix)
+            message = textwrap.shorten(message, width=message_width - 1, placeholder="…")
+            return f"{message:<{message_width}}{suffix}"
+        return textwrap.shorten(message, width=width, placeholder="…")
 
     def _write(self, message: str, *, final: bool = False) -> None:
-        if self._is_tty:
+        if self._overwrite_line:
             self.stream.write(f"\r\033[2K{message}")
             if final:
                 self.stream.write("\n")
