@@ -1,0 +1,122 @@
+{
+  "target": "NAZARTH",
+  "sources": [
+    "solo"
+  ],
+  "donors": {
+    "E1": {
+      "word": "NAZAVABH",
+      "gloss": "hyacinth pillars",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E2": {
+      "word": "ARTABAS",
+      "gloss": "that govern",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E3": {
+      "word": "BALZARG",
+      "gloss": "stewards",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E4": {
+      "word": "IZAZAZ",
+      "gloss": "to frame",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E5": {
+      "word": "NAZPSAD",
+      "gloss": "sword",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E6": {
+      "word": "PRDZAR",
+      "gloss": "to diminish",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E7": {
+      "word": "SOBOLZAR",
+      "gloss": "whose courses",
+      "sources": [
+        "solo"
+      ]
+    }
+  },
+  "system": "Infer a possible English meaning of the entire target sequence from the examples.\nNumbers represent letters consistently across sequences. Fixed spans, if present, are\nzero-based [start, end) intervals. They suggest boundaries, not meanings.\nUse only the examples. Compare matches and exceptions. Repeated letters alone need\nnot have the same meaning. If only a part is supported, say so in the evidence note.\nReturn only JSON with \"prediction\" (a short English gloss or null if insufficient),\n\"support\" (an array of example IDs), and \"note\" (a brief observation about the evidence).\nDo not provide a chain of thought.",
+  "prompt": "{\"target\":[1,2,3,2,4,5,6],\"fixed_spans\":[[0,3]],\"examples\":{\"E1\":{\"form\":[1,2,3,2,7,2,8,6],\"gloss\":\"hyacinth pillars\"},\"E2\":{\"form\":[2,4,5,2,8,2,9],\"gloss\":\"that govern\"},\"E3\":{\"form\":[8,2,10,3,2,4,11],\"gloss\":\"stewards\"},\"E4\":{\"form\":[12,3,2,3,2,3],\"gloss\":\"to frame\"},\"E5\":{\"form\":[1,2,3,13,9,2,14],\"gloss\":\"sword\"},\"E6\":{\"form\":[13,4,14,3,2,4],\"gloss\":\"to diminish\"},\"E7\":{\"form\":[9,15,8,15,10,3,2,4],\"gloss\":\"whose courses\"}}}",
+  "usage": {
+    "model": "qwen/qwen4-35b-a3b",
+    "prompt_tokens": 379,
+    "completion_tokens": 92
+  },
+  "prediction": "hyacinth",
+  "raw_response": "```json\n{\n  \"prediction\": \"hyacinth\",\n  \"support\": [\"E1\"],\n  \"note\": \"The fixed span [0,3] = [1,2,3] matches exactly the first three tokens of E1 ('hyacinth pillars'), strongly suggesting it means 'hyacinth.' No other example shares this span, so the gloss is supported by a single direct match.\"\n}\n```",
+  "status": "conjecture",
+  "checks": {
+    "matches": {
+      "E1": {
+        "identical": false,
+        "longest_match": "NAZA",
+        "target_start": 0,
+        "example_start": 0,
+        "shared_prefix": "NAZA"
+      },
+      "E2": {
+        "identical": false,
+        "longest_match": "ART",
+        "target_start": 3,
+        "example_start": 0,
+        "shared_prefix": ""
+      },
+      "E3": {
+        "identical": false,
+        "longest_match": "ZAR",
+        "target_start": 2,
+        "example_start": 3,
+        "shared_prefix": ""
+      },
+      "E4": {
+        "identical": false,
+        "longest_match": "AZA",
+        "target_start": 1,
+        "example_start": 2,
+        "shared_prefix": ""
+      },
+      "E5": {
+        "identical": false,
+        "longest_match": "NAZ",
+        "target_start": 0,
+        "example_start": 0,
+        "shared_prefix": "NAZ"
+      },
+      "E6": {
+        "identical": false,
+        "longest_match": "ZAR",
+        "target_start": 2,
+        "example_start": 3,
+        "shared_prefix": ""
+      },
+      "E7": {
+        "identical": false,
+        "longest_match": "ZAR",
+        "target_start": 2,
+        "example_start": 5,
+        "shared_prefix": ""
+      }
+    },
+    "common_prefix_of_cited_forms": null,
+    "same_gloss_as": []
+  }
+}

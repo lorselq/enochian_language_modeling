@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import math
 import re
@@ -1313,6 +1314,12 @@ def compute_anchor_strength(
     return max(0.0, min(1.0, blended))
 
 
+@lru_cache(maxsize=4096)
+def _definition_embedding(embedder, text: str):
+    """Reuse the same normalized vector across overlapping beam candidates."""
+    return np.array(embedder.encode(text, normalize_embeddings=True), dtype=float)
+
+
 def compute_complementarity_band_similarity(
     definitions: Iterable[str],
     *,
@@ -1333,7 +1340,7 @@ def compute_complementarity_band_similarity(
 
     try:
         vectors = [
-            np.array(embedder.encode(text, normalize_embeddings=True), dtype=float)
+            _definition_embedding(embedder, text)
             for text in cleaned
         ]
     except Exception:

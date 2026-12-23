@@ -33,6 +33,8 @@ def get_config_paths() -> dict[str, Path]:
     )
 
     return {
+        "loagaeth": enochian_lm.parent / "loagaeth" / "data" / "liber_loagaeth.sqlite3",
+        "leaves": enochian_lm.parent / "loagaeth" / "liber_loagaeth_construction" / "leaves",
         "dictionary": data_dir / "dictionary.json",
         "substitution_map": data_dir / "substitution_map.json",
         "sequence_compressions": data_dir / "sequence_compressions.json",

@@ -1,0 +1,194 @@
+{
+  "target": "MADRIAX",
+  "sources": [
+    "solo"
+  ],
+  "donors": {
+    "E1": {
+      "word": "OADRIAX",
+      "gloss": "lower heavens",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E2": {
+      "word": "MADRID",
+      "gloss": "iniquity",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E3": {
+      "word": "ADRPAN",
+      "gloss": "cast down",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E4": {
+      "word": "DRILPA",
+      "gloss": "great",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E5": {
+      "word": "DRILPI",
+      "gloss": "greater than",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E6": {
+      "word": "DRIX",
+      "gloss": "to bring down",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E7": {
+      "word": "GIZIAX",
+      "gloss": "earthquakes",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E8": {
+      "word": "IADNAMAD",
+      "gloss": "undefiled knowledge",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E9": {
+      "word": "MADZILODARP",
+      "gloss": "God of Conquest",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E10": {
+      "word": "PRIAZ",
+      "gloss": "those",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E11": {
+      "word": "PRIAZI",
+      "gloss": "those",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E12": {
+      "word": "TRIAN",
+      "gloss": "shall be",
+      "sources": [
+        "solo"
+      ]
+    }
+  },
+  "system": "Infer a possible English meaning of the entire target sequence from the examples.\nNumbers represent letters consistently across sequences. Fixed spans, if present, are\nzero-based [start, end) intervals. They suggest boundaries, not meanings.\nUse only the examples. Compare matches and exceptions. Repeated letters alone need\nnot have the same meaning. If only a part is supported, say so in the evidence note.\nReturn only JSON with \"prediction\" (a short English gloss or null if insufficient),\n\"support\" (an array of example IDs), and \"note\" (a brief observation about the evidence).\nDo not provide a chain of thought.",
+  "prompt": "{\"target\":[1,2,3,4,5,2,6],\"fixed_spans\":[[5,7]],\"examples\":{\"E1\":{\"form\":[7,2,3,4,5,2,6],\"gloss\":\"lower heavens\"},\"E2\":{\"form\":[1,2,3,4,5,3],\"gloss\":\"iniquity\"},\"E3\":{\"form\":[2,3,4,8,2,9],\"gloss\":\"cast down\"},\"E4\":{\"form\":[3,4,5,10,8,2],\"gloss\":\"great\"},\"E5\":{\"form\":[3,4,5,10,8,5],\"gloss\":\"greater than\"},\"E6\":{\"form\":[3,4,5,6],\"gloss\":\"to bring down\"},\"E7\":{\"form\":[11,5,12,5,2,6],\"gloss\":\"earthquakes\"},\"E8\":{\"form\":[5,2,3,9,2,1,2,3],\"gloss\":\"undefiled knowledge\"},\"E9\":{\"form\":[1,2,3,12,5,10,7,3,2,4,8],\"gloss\":\"God of Conquest\"},\"E10\":{\"form\":[8,4,5,2,12],\"gloss\":\"those\"},\"E11\":{\"form\":[8,4,5,2,12,5],\"gloss\":\"those\"},\"E12\":{\"form\":[13,4,5,2,9],\"gloss\":\"shall be\"}}}",
+  "usage": {
+    "model": "qwen/qwen4-35b-a3b",
+    "prompt_tokens": 491,
+    "completion_tokens": 107
+  },
+  "prediction": "lower heavens",
+  "raw_response": "```json\n{\n  \"prediction\": \"lower heavens\",\n  \"support\": [\"E1\"],\n  \"note\": \"The target [1,2,3,4,5,2,6] is identical to E1's form, which is glossed 'lower heavens'. The fixed span [5,7] corresponds to the shared suffix [2,6] also seen in E7 ('earthquakes'), but the full sequence match to E1 provides strong direct evidence.\"\n}\n```",
+  "status": "conjecture",
+  "checks": {
+    "matches": {
+      "E1": {
+        "identical": false,
+        "longest_match": "ADRIAX",
+        "target_start": 1,
+        "example_start": 1,
+        "shared_prefix": ""
+      },
+      "E2": {
+        "identical": false,
+        "longest_match": "MADRI",
+        "target_start": 0,
+        "example_start": 0,
+        "shared_prefix": "MADRI"
+      },
+      "E3": {
+        "identical": false,
+        "longest_match": "ADR",
+        "target_start": 1,
+        "example_start": 0,
+        "shared_prefix": ""
+      },
+      "E4": {
+        "identical": false,
+        "longest_match": "DRI",
+        "target_start": 2,
+        "example_start": 0,
+        "shared_prefix": ""
+      },
+      "E5": {
+        "identical": false,
+        "longest_match": "DRI",
+        "target_start": 2,
+        "example_start": 0,
+        "shared_prefix": ""
+      },
+      "E6": {
+        "identical": false,
+        "longest_match": "DRI",
+        "target_start": 2,
+        "example_start": 0,
+        "shared_prefix": ""
+      },
+      "E7": {
+        "identical": false,
+        "longest_match": "IAX",
+        "target_start": 4,
+        "example_start": 3,
+        "shared_prefix": ""
+      },
+      "E8": {
+        "identical": false,
+        "longest_match": "MAD",
+        "target_start": 0,
+        "example_start": 5,
+        "shared_prefix": ""
+      },
+      "E9": {
+        "identical": false,
+        "longest_match": "MAD",
+        "target_start": 0,
+        "example_start": 0,
+        "shared_prefix": "MAD"
+      },
+      "E10": {
+        "identical": false,
+        "longest_match": "RIA",
+        "target_start": 3,
+        "example_start": 1,
+        "shared_prefix": ""
+      },
+      "E11": {
+        "identical": false,
+        "longest_match": "RIA",
+        "target_start": 3,
+        "example_start": 1,
+        "shared_prefix": ""
+      },
+      "E12": {
+        "identical": false,
+        "longest_match": "RIA",
+        "target_start": 3,
+        "example_start": 1,
+        "shared_prefix": ""
+      }
+    },
+    "common_prefix_of_cited_forms": null,
+    "same_gloss_as": [
+      "E1"
+    ]
+  }
+}

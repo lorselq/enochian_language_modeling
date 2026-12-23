@@ -1,0 +1,196 @@
+{
+  "NAZARTH": {
+    "instruction": "Keep NAZ first. Use ARTH intact or divide it at supported boundaries. Distinguish a shared property of objects from the names of the objects. Check your interpretation against the member with a different meaning. Give the concrete English remainder when it can be subtracted. Otherwise propose one specific visible feature of the object that would distinguish it from the other objects as a TEST ONLY. Avoid circular descriptions like specific implement. No independent gloss is established by a single example. Use the English remainder 'gladness' under the shared-word reading. Preserve any recorded target meaning verbatim. Cite at least one primary_support ID. Use evidence IDs only in support and against.",
+    "evidence": {
+      "E1": {
+        "label": "NAZ",
+        "summary": "(something shaped like a rectangular prism)",
+        "packet_type": "source_gloss"
+      },
+      "E5": {
+        "label": "NAZARTH",
+        "summary": "pillars of gladness",
+        "packet_type": "source_gloss"
+      }
+    },
+    "prefix_family": {
+      "prefix": "NAZ",
+      "gloss": "(something shaped like a rectangular prism)",
+      "rows": [
+        {
+          "word": "NAZARTH",
+          "tail": "ARTH",
+          "meaning": "pillars of gladness",
+          "evidence": "26252aec3563a26b",
+          "remainder": "gladness",
+          "shared": "pillars"
+        },
+        {
+          "word": "NAZAVABH",
+          "tail": "AVABH",
+          "meaning": "hyacinth pillars",
+          "evidence": "8a6d84377dc31c01",
+          "remainder": "hyacinth",
+          "shared": "pillars"
+        },
+        {
+          "word": "NAZPSAD",
+          "tail": "PSAD",
+          "meaning": "sword",
+          "evidence": "d9f0c99344c0d246",
+          "remainder": null
+        }
+      ],
+      "shared": "pillars",
+      "controls": [
+        {
+          "word": "NAPEAI",
+          "meaning": "swords",
+          "target": "NAZPSAD",
+          "evidence": "2c9bb02acd02f90a"
+        },
+        {
+          "word": "NAPTA",
+          "meaning": "(two-edged) swords",
+          "target": "NAZPSAD",
+          "evidence": "87d4e2cdd5c27021"
+        }
+      ],
+      "root_evidence": "48e3c71ac800ea8f",
+      "longer_prefix": "NAZA"
+    },
+    "ranked_comparisons": [
+      {
+        "group": "NAZA",
+        "donor": "NAZAVABH",
+        "gloss": "hyacinth pillars"
+      },
+      {
+        "group": "NAZ",
+        "donor": "NAZ",
+        "gloss": "(something shaped like a rectangular prism)"
+      },
+      {
+        "group": "NAZ",
+        "donor": "NAZPSAD",
+        "gloss": "sword"
+      }
+    ]
+  },
+  "NAZPSAD": {
+    "instruction": "Keep NAZ first. Use PSAD intact or divide it at supported boundaries. Distinguish a shared property of objects from the names of the objects. Check your interpretation against the member with a different meaning. Give the concrete English remainder when it can be subtracted. Otherwise propose one specific visible feature of the object that would distinguish it from the other objects as a TEST ONLY. Avoid circular descriptions like specific implement. No independent gloss is established by a single example. Put an observable feature of this object in feature_trial even if the remainder has no independent gloss. Treat it strictly as a guess. Preserve any recorded target meaning verbatim. Cite at least one primary_support ID. Use evidence IDs only in support and against.",
+    "evidence": {
+      "E1": {
+        "label": "NAZ",
+        "summary": "(something shaped like a rectangular prism)",
+        "packet_type": "source_gloss"
+      },
+      "E4": {
+        "label": "NAZPSAD",
+        "summary": "sword",
+        "packet_type": "source_gloss"
+      }
+    },
+    "prefix_family": {
+      "prefix": "NAZ",
+      "gloss": "(something shaped like a rectangular prism)",
+      "rows": [
+        {
+          "word": "NAZARTH",
+          "tail": "ARTH",
+          "meaning": "pillars of gladness",
+          "evidence": "3b220936dc46b676",
+          "remainder": "gladness",
+          "shared": "pillars"
+        },
+        {
+          "word": "NAZAVABH",
+          "tail": "AVABH",
+          "meaning": "hyacinth pillars",
+          "evidence": "423ea7cbc549cd75",
+          "remainder": "hyacinth",
+          "shared": "pillars"
+        },
+        {
+          "word": "NAZPSAD",
+          "tail": "PSAD",
+          "meaning": "sword",
+          "evidence": "14b8d218351a5c4a",
+          "remainder": null
+        }
+      ],
+      "shared": "pillars",
+      "controls": [
+        {
+          "word": "NAPEAI",
+          "meaning": "swords",
+          "target": "NAZPSAD",
+          "evidence": "2c9bb02acd02f90a"
+        },
+        {
+          "word": "NAPTA",
+          "meaning": "(two-edged) swords",
+          "target": "NAZPSAD",
+          "evidence": "87d4e2cdd5c27021"
+        }
+      ],
+      "root_evidence": "48e3c71ac800ea8f",
+      "longer_prefix": "NAZA"
+    },
+    "ranked_comparisons": [
+      {
+        "group": "NAZ",
+        "donor": "NAZ",
+        "gloss": "(something shaped like a rectangular prism)"
+      },
+      {
+        "group": "NAZ",
+        "donor": "NAZAVABH",
+        "gloss": "hyacinth pillars"
+      },
+      {
+        "group": "NAZ",
+        "donor": "NAZARTH",
+        "gloss": "pillars of gladness"
+      },
+      {
+        "group": "PSA",
+        "donor": "PIRIPSAX",
+        "gloss": "heavens"
+      }
+    ]
+  },
+  "MADRIAX": {
+    "instruction": "Keep AX as the final piece. Independently choose whether to leave MADRI intact or cut it at any internal positions. Preserve every letter in order. Prefer fewer cuts unless another translated word supports a cut. Do not assume the ending has a separate English gloss. Compare the same ending on different stems and the same stem with other endings. Preserve any recorded target meaning verbatim. Cite at least one primary_support ID. Use evidence IDs only in support and against.",
+    "evidence": {
+      "E6": {
+        "label": "MADRIAX",
+        "summary": "heavens",
+        "packet_type": "source_gloss"
+      }
+    },
+    "prefix_family": null,
+    "ranked_comparisons": [
+      {
+        "group": "ADRIAX",
+        "donor": "OADRIAX",
+        "gloss": "lower heavens"
+      },
+      {
+        "group": "MADRI",
+        "donor": "MADRID",
+        "gloss": "iniquity"
+      },
+      {
+        "group": "MAD",
+        "donor": "MAD",
+        "gloss": "your god, pure, undefiled"
+      },
+      {
+        "group": "IAX",
+        "donor": "GIZIAX",
+        "gloss": "earthquakes"
+      }
+    ]
+  }
+}

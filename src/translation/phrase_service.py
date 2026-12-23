@@ -2063,6 +2063,7 @@ class PhraseTranslationService:
         candidate_matrix: Sequence[Sequence[PhraseTokenCandidate]],
         *,
         top_k: int,
+        aligned_glosses: bool = False,
     ) -> list[PhraseParseCandidate]:
         """Beam-search whole-phrase candidate parses from token analyses."""
         beams: list[dict[str, object]] = [
@@ -2137,7 +2138,10 @@ class PhraseTranslationService:
                 if candidate.analysis_type == "provisional" and not candidate.definition
             )
             score -= unresolved * 1.5
-            skeleton = self._translation_skeleton(tokens, token_choices, relations)
+            if aligned_glosses:
+                skeleton = " ".join(c.translation_gloss or f"[{c.token}]" for c in token_choices)
+            else:
+                skeleton = self._translation_skeleton(tokens, token_choices, relations)
             sequence_analysis = analyze_phrase_fnp_sequence(
                 [self._phrase_fnp_for_candidate(candidate) for candidate in token_choices]
             )

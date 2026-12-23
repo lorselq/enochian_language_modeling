@@ -1456,6 +1456,24 @@ class InsightsRepository:
             records.extend(list(cached))
         return records
 
+    def fetch_source_glosses(self, words: Iterable[str], *, variants: Iterable[str]):
+        """Read original whole-word glosses once per source, independently of cluster rank."""
+        names = sorted({word.upper() for word in words})
+        for variant in variants:
+            db = self._connections.get(variant)
+            if db is None:
+                continue
+            for i in range(0, len(names), 400):
+                batch = names[i:i+400]
+                marks = ",".join("?" for _ in batch)
+                rows = db.execute(
+                    "SELECT DISTINCT upper(trim(source_word)), trim(definition) "
+                    f"FROM raw_defs WHERE upper(trim(source_word)) IN ({marks}) "
+                    "ORDER BY 1, 2", batch,
+                )
+                for word, definition in rows:
+                    yield word, definition, variant
+
     def _fetch_attested_definitions(
         self, word: str, *, variants: Iterable[str] | None = None
     ) -> list[AttestedDefinition]:

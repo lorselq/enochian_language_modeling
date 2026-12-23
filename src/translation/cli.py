@@ -386,7 +386,6 @@ class TranslationCLIProgressRenderer:
         self.stream.flush()
 
 
-
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI parser with subcommands.
 
@@ -856,7 +855,14 @@ def configure_agentic_translate_parser(parser: argparse.ArgumentParser) -> None:
         "Required pieces need accepted root evidence. These constraints fix "
         "morph spans, not definitions."
     )
-    parser.add_argument("text", help="Word or phrase to translate into a dossier.")
+    parser.add_argument("text", nargs="?", help="Word or passage to translate.")
+    parser.add_argument("--leaf", choices=["1a", "1b"])
+    parser.add_argument("--block", type=int, help="One-based prose block within --leaf.")
+    parser.add_argument("--session", help="Persist research separately under runs/agentic.")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--reading", choices=["both", "grounded", "interpretive"], default="both")
+    parser.add_argument("--research-depth", choices=["quick", "standard", "deep"], default="standard")
+    parser.add_argument("--max-llm-calls", type=int, help="Invocation-wide research call limit.")
     parser.add_argument(
         "--require-segment",
         action="append",
@@ -892,15 +898,26 @@ def configure_agentic_translate_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--exploration-budget",
         type=int,
-        default=4,
-        help="Maximum number of otherwise/alternate-reading probes to emit.",
+        default=None,
+        help="Override the research action limit per window.",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--compose-unknown",
+        action="store_true",
+        help="Keep known readings and try masked composition for unknown words in text or leaves.",
+    )
+    mode.add_argument(
+        "--blind-test",
+        action="store_true",
+        help="Mask a word or passage, withholding all its words from the evidence. Preview unless --llm.",
     )
     parser.add_argument(
         "--no-dictionary",
         dest="allow_dictionary",
         action="store_false",
         default=True,
-        help="Blind mode: suppress dictionary anchors and dictionary evidence packets.",
+        help="Skip dictionary lookups. Source glosses can still reveal the answer.",
     )
     parser.add_argument(
         "--allow-whole-word",
@@ -914,14 +931,14 @@ def configure_agentic_translate_parser(parser: argparse.ArgumentParser) -> None:
         "--no-whole-words",
         dest="allow_whole_word",
         action="store_false",
-        help="Blind mode: suppress whole-word baseline analyses.",
+        help="Suppress whole-word anchors. Parallel text and derived evidence can still reveal the answer.",
     )
 
     llm_group = parser.add_mutually_exclusive_group()
     llm_group.add_argument(
         "--llm",
         action="store_true",
-        help="Allow existing baseline LLM synthesis/rendering where applicable.",
+        help="Run bounded research and interpretive synthesis.",
     )
     llm_group.add_argument(
         "--no-llm",
@@ -1130,17 +1147,43 @@ def agentic_translate_from_args(args: argparse.Namespace) -> int:
     stable JSON.
     """
 
-    text = (args.text or "").strip()
-    if not text:
-        _emit_error("Text must be a non-empty string.")
-        return 2
+    # As in enochianify, synchronous CLI runs submit no CrewAI jobs.
+    import atexit
 
-    agentic_phrase = args.kind == "phrase" or (
-        args.kind == "auto" and len(tokenize_words(text)) > 1
-    )
+    events = sys.modules.get("crewai.events.event_bus")
+    if events is not None:
+        atexit.unregister(events.crewai_event_bus.shutdown)
+
+    text = (args.text or "").strip()
+    from .research_corpus import tokens
+    from .research_session import translate_passage
+
+    if bool(text) == bool(args.leaf) or (args.block is not None and not args.leaf):
+        _emit_error("Provide either text or --leaf. --block requires --leaf.")
+        return 2
+    if args.leaf and (args.require_segment or args.kind == "word"):
+        _emit_error("Use pasted text for word mode or required segments.")
+        return 2
+    if any(n is not None and n < 0 for n in (args.max_llm_calls, args.exploration_budget)):
+        _emit_error("Research limits cannot be negative.")
+        return 2
+    if args.blind_test and args.leaf:
+        from .research_corpus import read_leaf
+
+        try:
+            blocks = read_leaf(args.leaf, get_config_paths(), [])
+        except (OSError, ValueError) as exc:
+            _emit_error(str(exc))
+            return 2
+        if args.block is not None and not 1 <= args.block <= len(blocks):
+            _emit_error(f"Block must be between 1 and {len(blocks)}.")
+            return 2
+        text = blocks[args.block - 1] if args.block else "\n\n".join(blocks)
+    words = tokens(text)
+    agentic_phrase = args.kind == "phrase" or (args.kind == "auto" and len(words) > 1)
     try:
         required_segments = resolve_required_segment_specs(
-            text,
+            " ".join(w["token"] for w in words),
             _flatten_required_segment_args(getattr(args, "require_segment", [])),
             phrase=agentic_phrase,
         )
@@ -1151,43 +1194,91 @@ def agentic_translate_from_args(args: argparse.Namespace) -> int:
     variants = _resolve_variants(args.analysis_source)
     missing = _missing_db_paths(variants)
     if missing:
-        _emit_error(
-            "Missing insights database file(s): "
-            + ", ".join(str(path) for path in missing)
-        )
+        _emit_error("Missing insights database file(s): " + ", ".join(str(path) for path in missing))
         return 2
 
-    try:
-        _preflight_required_segments_from_config(
-            required_segments,
-            variants=variants,
-            allow_dictionary=bool(args.allow_dictionary),
-        )
-    except (FileNotFoundError, ValueError) as exc:
-        _emit_error(str(exc))
-        return 2
-
-    llm_enabled = bool(args.llm) if args.llm or args.no_llm else False
-    llm_use_remote = args.llm_mode == "remote"
-    if llm_enabled:
+    if args.blind_test:
+        if args.session or args.resume:
+            _emit_error("--blind-test does not use saved research sessions.")
+            return 2
+        if not words or (args.kind == "word" and len(words) != 1):
+            _emit_error("Supply one word for word mode, or use --kind phrase for a passage.")
+            return 2
+    elif not args.compose_unknown:
         try:
-            _configure_llm_env(args.llm_mode)
-        except FileNotFoundError as exc:
+            _preflight_required_segments_from_config(
+                required_segments,
+                variants=variants,
+                allow_dictionary=bool(args.allow_dictionary),
+            )
+        except (FileNotFoundError, ValueError) as exc:
             _emit_error(str(exc))
             return 2
 
+    llm_enabled = bool(args.llm)
+    if (args.blind_test or args.compose_unknown) and (
+        args.max_llm_calls == 0 or not args.speculative or args.reading == "grounded"
+    ):
+        llm_enabled = False
+    llm_use_remote = args.llm_mode == "remote"
+    if llm_enabled:
+        # Resolve the loaded model in memory, without rewriting the user's env file.
+        env = find_dotenv(".env_remote" if llm_use_remote else ".env_local")
+        if env:
+            load_dotenv(env, override=True)
+        if not llm_use_remote:
+            from enochian_lm.root_extraction.utils.local_env_refresher import (
+                _extract_loaded_llm_ids,
+                _fetch_json,
+                _lm_studio_root_from_api_base,
+            )
+
+            root = _lm_studio_root_from_api_base(os.getenv("LOCAL_OPENAI_API_BASE", ""))
+            if root:
+                loaded = _extract_loaded_llm_ids(_fetch_json(root + "/api/v0/models", 3))
+                if loaded and os.getenv("LOCAL_MODEL_NAME") not in loaded:
+                    os.environ["LOCAL_MODEL_NAME"] = loaded[0]
+
     try:
+        if args.blind_test:
+            from . import blind_test
+
+            if agentic_phrase or args.leaf:
+                from . import blind_phrase
+
+                report = blind_phrase.run(
+                    text, required_segments, variants, generate=llm_enabled, remote=llm_use_remote,
+                    dictionary=args.allow_dictionary, depth=args.research_depth,
+                    max_calls=args.max_llm_calls, historical=args.llm_context, reading=args.reading,
+                )
+                rendered = (_render_json(report, pretty=args.pretty) if args.format == "json"
+                            else blind_phrase.markdown(report, full=args.detail == "full"))
+                _emit_output(rendered, output_path=args.output, newline=True)
+                return int(report["status"] == "generation failed")
+
+            report = blind_test.run(words[0]["token"], required_segments, variants,
+                                    generate=llm_enabled, remote=llm_use_remote,
+                                    dictionary=args.allow_dictionary,
+                                    calls=min(1 if args.research_depth == "quick" else 2,
+                                              2 if args.max_llm_calls is None else args.max_llm_calls))
+            rendered = (_render_json(report, pretty=args.pretty) if args.format == "json"
+                        else blind_test.markdown(report, full=args.detail == "full"))
+            _emit_output(rendered, output_path=args.output, newline=True)
+            return int(report["status"] in ("generation failed", "invalid response"))
+
         with AgenticTranslationService.from_config(
             sources=variants,
             llm_enabled=llm_enabled,
             llm_use_remote=llm_use_remote,
         ) as service:
-            dossier = service.build_dossier(
-                text,
+            options = dict(
+                reading=args.reading,
+                research_depth=args.research_depth,
+                max_llm_calls=args.max_llm_calls,
                 kind=args.kind,
                 analysis_source=args.analysis_source,
                 top_k=max(1, int(args.top_k)),
-                exploration_budget=max(0, int(args.exploration_budget)),
+                exploration_budget=args.exploration_budget,
                 llm=llm_enabled,
                 llm_context=args.llm_context,
                 allow_dictionary=bool(args.allow_dictionary),
@@ -1197,12 +1288,23 @@ def agentic_translate_from_args(args: argparse.Namespace) -> int:
                 translation_profile=str(args.translation_profile),
                 required_segments=required_segments,
             )
-            if args.format == "json":
-                payload = (
-                    dossier
-                    if args.detail == "full"
-                    else service.compact_dossier(dossier)
+            if args.compose_unknown:
+                options["compose_unknown"] = True
+            if args.leaf or args.session or args.resume or (agentic_phrase and len(words) > 32):
+                dossier = translate_passage(
+                    service,
+                    text,
+                    leaf=args.leaf,
+                    block=args.block,
+                    session=args.session,
+                    resume=args.resume,
+                    full=args.detail == "full",
+                    **options,
                 )
+            else:
+                dossier = service.build_dossier(text, **options)
+            if args.format == "json":
+                payload = dossier if args.detail == "full" else service.compact_dossier(dossier)
                 rendered = _render_json(payload, pretty=args.pretty)
             else:
                 rendered = service.render_markdown(dossier)

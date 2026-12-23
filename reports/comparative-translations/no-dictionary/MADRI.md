@@ -1,0 +1,70 @@
+# MADRI · comparative analysis
+
+## Proposed definition
+
+**heavens** (conjectured, low confidence)
+
+solo · no dictionary · 0 model calls
+
+## Reconstruction
+
+MADRIAX means “heavens”. Removing AX leaves MADRI. Changing M to O gives OADRIAX “lower heavens” while AX stays fixed. Both retain ADRI + AX and “heavens”. That makes ADRI a candidate for “heavens” if AX has a separate function. Only the O form adds “lower”. A second pair would help test whether O contributes that distinction.
+
+PIRIPSAX and PIRIPSOL both mean “heavens”. That sense survives replacing AX with OL on PIRIPS, so try reading MADRI as “heavens” before assigning a separate word to AX. BLIORAX “to comfort” also ends in AX, so that ending alone cannot reliably predict “heavens”.
+
+A possible counterexample is MADRID “iniquity”. The shared spelling may be accidental.
+
+## Known meanings and usage
+
+- **MADRID** — iniquity (source gloss)
+  - K10.ench_inv.4 · OHIO, OHIO, OHIO, OHIO, OHIO, OHIO, NOIB, OHIO CAOSGON BAGLE MADRID, I, ZIROP CHISO DRILPA."
+  - Woe, woe, woe, woe, woe, woe, yea, woe be to the earth for her iniquity is, was, and shall be great."
+- **MADRIAX** — heavens (source gloss)
+  - K19.ench_chg.1 · MADRIIAX, TORZULP.
+  - O you heavens, arise.
+- **OADRIAX** — lower heavens (source gloss)
+  - K19.ench_chg.2 · OADRIAX OROCHA, ABOAPRI.
+  - The lower heavens underneath you, let them serve you.
+
+## Requested decomposition
+
+M + AD + RI
+
+## Combinatorial analysis
+
+Standalone senses and database suggestions need testing in this word.
+
+| Pieces | Form | Reading | Derived possibilities and donors |
+|---|---|---|---|
+| M | M | except | solo · exclusion, singularity (M, MORDIALHCTGA, TELOCVOVIM, VOVIM)<br>solo · continuance, delimitation, boundary-setting (MIAM, MIINOAG, ODMIAM, SOLAMIAN) |
+| AD | AD | — | solo · containment, situatedness, interiority (ADROCH, IADNAH, PARADIZ, UMADEA)<br>solo · lordship, sovereignty, divine dominion (ADOHI, GEIAD, MADRIIAX, ZIRENAIAD) |
+| RI | RI | — | solo · existence, presence, establishment (CHRISTEOS, PIRIPSAX, PIRIPSOL, PIRIPSON)<br>solo · presence, manifestation, existence (CHRISTEOS, DRILPA, PIRIPSAX, RIPIR) |
+| M + AD | MAD | your god, pure, undefiled | solo · purity, undefiledness, divinity (MAD, MADRID, MADRIIAX, MADZILODARP)<br>solo · divine purity, godhood, undefiled nature (MAD, MADRIAX, MADRIIAX, MADZILODARP) |
+| AD + RI | ADRI | heavens (inferred) | solo · magnitude, vastness, extremity (MADRIAX, MADRID, MADRIIAX) |
+| M + AD + RI | MADRI | heavens (inferred) | — |
+
+## Comparative analysis
+
+- MADRI + D → MADRID “iniquity”
+- MADRI + AX → MADRIAX “heavens”
+- MADRIAX (M → O) → OADRIAX “lower heavens”
+- PIRIPSAX “heavens” compared with PIRIPS + OL “heavens”
+- PIRIPSAX “heavens” compared with PIRIPS + ON “heaven, third heaven”
+- Other words ending in **AX** include BLIORAX “to comfort”, CAMLIAX “spoke, spake”, DAX “loins”, GIZIAX “earthquakes”, OMAX “to know”, PIRIPSAX “heavens”.
+
+## Comparisons suggested by the dictionary-trained ranking
+
+The ranker selects words to test. Shared letters alone do not establish a sense.
+
+- **MADRI** in MADRID — iniquity
+- **MADRI** in MADRIAX — heavens
+- **ADRI** in OADRIAX — lower heavens
+- **MAD** in MAD — your god, pure, undefiled
+
+## Alternative explanations
+
+- The larger group may have a single meaning. Compare another word that changes only one of its pieces before assigning each a gloss.
+
+## Remaining uncertainties
+
+- Which pieces can be isolated by changing just one of M, AD, RI in another translated word?

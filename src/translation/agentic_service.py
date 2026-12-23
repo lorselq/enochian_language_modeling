@@ -25,6 +25,9 @@ from .segment_constraints import (
     serialize_required_segments,
 )
 from .tokenization import tokenize_words
+from .research_corpus import tokens
+from . import comparative
+from .research import DEPTHS, investigate, render_research, quick_phrase
 
 
 class WordTranslator(Protocol):
@@ -76,6 +79,8 @@ class AgenticTranslationService:
         filters non-canon entries out of normal translation.
         """
 
+        self.lookup_warnings = []
+        self.composition_cache = {}
         self.word_service = word_service
         self.phrase_service = phrase_service
         self.dictionary_entries = list(dictionary_entries or [])
@@ -109,6 +114,14 @@ class AgenticTranslationService:
 
         dictionary_entries = load_dictionary(str(dictionary_path))
         raw_dictionary_entries = _load_raw_dictionary_entries(dictionary_path)
+        enriched = dictionary_path.with_name("dictionary_enriched.json")
+        if enriched.is_file():
+            extra = {row["word"]: row for row in _load_raw_dictionary_entries(enriched)}
+            raw_dictionary_entries = [
+                {**row, "senses": extra[row["word"]]["senses"]}
+                if extra.get(row.get("word"), {}).get("senses") else row
+                for row in raw_dictionary_entries
+            ]
         word_service = SingleWordTranslationService.from_config(
             variants=selected,
             llm_enabled=llm_enabled,
@@ -152,33 +165,69 @@ class AgenticTranslationService:
         kind: str = "auto",
         analysis_source: str = "both",
         top_k: int = 3,
-        exploration_budget: int = 4,
+        exploration_budget: int | None = None,
+        research_depth: str = "standard",
+        max_llm_calls: int | None = None,
+        reading: str = "both",
+        priors=None,
+        context=None,
+        model=None,
         llm: bool = False,
         llm_context: str | None = None,
         allow_dictionary: bool = True,
         allow_whole_word: bool = True,
+        compose_unknown: bool = False,
         speculative: bool = True,
         speculative_profile: str = "default",
         translation_profile: str = "default",
         required_segments: Sequence[RequiredSegment] | None = None,
     ) -> dict[str, object]:
-        """Run fixed research phases with bounded alternate exploration.
-
-        The method keeps the process deterministic enough for regression tests:
-        baseline calls happen first, evidence packets are gathered from named
-        tools, then the exploratory branch is capped by `exploration_budget`.
-        """
-
-        normalized_text = (text or "").strip()
-        if not normalized_text:
-            raise ValueError("Text must be a non-empty string.")
-
+        """Run deterministic baselines followed by bounded evidence research."""
+        original = tokens(text)
+        if not original or any(not t["token"] for t in original):
+            raise ValueError("Text must contain Enochian words.")
+        normalized_text = " ".join(t["token"] for t in original)
+        if kind == "word" and len(original) != 1:
+            raise ValueError("Word mode requires one word.")
+        if research_depth not in DEPTHS or reading not in ("grounded", "interpretive", "both"):
+            raise ValueError("Invalid research depth or reading.")
         resolved_kind = self._resolve_kind(normalized_text, kind)
+        if resolved_kind == "phrase" and len(original) > 32 and not (context or {}).get("passage"):
+            from .research_session import translate_passage
+
+            return translate_passage(
+                self, text, full=True, kind=kind, analysis_source=analysis_source, top_k=top_k,
+                exploration_budget=exploration_budget, research_depth=research_depth,
+                max_llm_calls=max_llm_calls, reading=reading, model=model, llm=llm,
+                llm_context=llm_context, allow_dictionary=allow_dictionary,
+                allow_whole_word=allow_whole_word, compose_unknown=compose_unknown,
+                speculative=speculative, speculative_profile=speculative_profile,
+                translation_profile=translation_profile, required_segments=required_segments or (),
+            )
+        calls, actions = DEPTHS[research_depth]
+        if max_llm_calls is not None:
+            calls = min(calls, max(0, max_llm_calls))
+        if exploration_budget is None:
+            exploration_budget = actions
+        self.lookup_warnings = []
+        allow_dictionary = allow_dictionary and allow_whole_word
+        self._blind_targets = {
+            t["token"] for t in original if not allow_whole_word and (resolved_kind == "word" or len(t["token"]) > 4)
+        }
         sources = _resolve_analysis_source(analysis_source)
         top_k = max(1, int(top_k))
         exploration_budget = max(0, int(exploration_budget))
         trace: list[dict[str, object]] = []
         active_required_segments = list(required_segments or ())
+        if compose_unknown:
+            from .blind_test import compose_dossier
+
+            return compose_dossier(
+                self, original, text, sources, active_required_segments, dictionary=allow_dictionary,
+                whole=allow_whole_word, generate=llm and speculative and reading != "grounded",
+                calls=calls, depth=research_depth, reading=reading, model=model, context=context,
+                phrase=resolved_kind == "phrase", historical=llm_context or DEFAULT_LLM_CONTEXT,
+            )
         required_root_preflight = preflight_required_root_support(
             self.word_service.repository,
             active_required_segments,
@@ -191,21 +240,29 @@ class AgenticTranslationService:
             ),
         )
 
-        baselines = self._run_baselines(
-            normalized_text,
-            kind=resolved_kind,
-            sources=sources,
-            top_k=top_k,
-            llm=llm,
-            llm_context=llm_context or DEFAULT_LLM_CONTEXT,
-            allow_dictionary=allow_dictionary,
-            allow_whole_word=allow_whole_word,
-            speculative=speculative,
-            speculative_profile=speculative_profile,
-            translation_profile=translation_profile,
-            required_segments=active_required_segments,
-            trace=trace,
-        )
+        from enochian_lm.root_extraction.utils.embeddings import SKIP_OPTIONAL_SENTENCE_MODEL
+
+        quick = research_depth == "quick" or bool((context or {}).get("passage"))
+        previous = SKIP_OPTIONAL_SENTENCE_MODEL.set(quick)
+        try:
+            baselines = self._run_baselines(
+                normalized_text,
+                kind=resolved_kind,
+                sources=sources,
+                top_k=top_k,
+                quick=quick,
+                llm=False,
+                llm_context=llm_context or DEFAULT_LLM_CONTEXT,
+                allow_dictionary=allow_dictionary,
+                allow_whole_word=allow_whole_word,
+                speculative=speculative,
+                speculative_profile=speculative_profile,
+                translation_profile=translation_profile,
+                required_segments=active_required_segments,
+                trace=trace,
+            )
+        finally:
+            SKIP_OPTIONAL_SENTENCE_MODEL.reset(previous)
         evidence_packets = self._gather_evidence_packets(
             normalized_text,
             kind=resolved_kind,
@@ -234,22 +291,66 @@ class AgenticTranslationService:
             source_comparison=source_comparison,
             explorations=explorations,
         )
-        uncertainty = self._build_uncertainty(
-            hypotheses=hypotheses,
-            explorations=explorations,
-            source_comparison=source_comparison,
+        research = investigate(
+            self,
+            original,
+            baselines,
+            hypotheses,
+            evidence_packets,
+            trace,
+            recommendation,
+            sources=sources,
+            dictionary=allow_dictionary,
+            speculative=speculative,
+            required=active_required_segments if resolved_kind == "word" else [],
+            constrained={part.token_index or 0 for part in active_required_segments},
+            priors=priors or {},
+            context=context or {},
+            budget=exploration_budget,
+            calls=calls if llm else 0,
+            model=model,
+            reading=reading,
+            historical=llm_context or DEFAULT_LLM_CONTEXT,
+            phrase_text=text if resolved_kind == "phrase" else None,
+            whole_word=allow_whole_word,
         )
-        translation_summary = self._build_translation_summary(
-            recommendation=recommendation,
-            hypotheses=hypotheses,
-            evidence_packets=evidence_packets,
-            baselines=baselines,
-            explorations=explorations,
-        )
-
+        if "segment_combinations" in research:
+            translation_summary = {
+                "final_definition": research["proposed_definition"],
+                "etymological_breakdown": {"segments": research["segment_combinations"]},
+                "reconstruction": research["reconstruction"],
+            }
+            status = research["alignments"][0]["status"]
+            uncertainty = {
+                "confidence_label": {"attested": "high", "supported": "medium"}.get(status, "low"),
+                "reasons": [{"attested": "The dictionary establishes the whole gloss only.",
+                             "supported": "The source word is glossed in the insights database."}.get(
+                                 status, "The proposed reading lacks an exact lexical anchor.")],
+            }
+        else:
+            uncertainty = self._build_uncertainty(
+                hypotheses=hypotheses,
+                explorations=explorations,
+                source_comparison=source_comparison,
+            )
+            if research["coverage"]["grounded"] < len(original):
+                uncertainty["confidence_label"] = "low"
+                uncertainty["reasons"].append("Some positions lack grounded readings.")
+            translation_summary = self._build_translation_summary(
+                recommendation=recommendation,
+                hypotheses=hypotheses,
+                evidence_packets=evidence_packets,
+                baselines=baselines,
+                explorations=explorations,
+            )
+        if resolved_kind == "phrase":
+            translation_summary["final_definition"] = recommendation["translation"]
         return {
+            **research,
             "request": {
-                "text": normalized_text,
+                "text": text,
+                "reading": reading,
+                "research_depth": research_depth,
                 "kind": resolved_kind,
                 "analysis_source": analysis_source,
                 "sources": sources,
@@ -259,7 +360,9 @@ class AgenticTranslationService:
                 "llm_context": llm_context or DEFAULT_LLM_CONTEXT,
                 "dictionary_enabled": bool(allow_dictionary),
                 "whole_word_enabled": bool(allow_whole_word),
+                # Legacy lookup flags do not certify a held-out evaluation.
                 "blind_mode_enabled": not (bool(allow_dictionary) and bool(allow_whole_word)),
+                "evaluation_mode": "source_assisted",
                 "speculative_enabled": bool(speculative),
                 "speculative_profile": speculative_profile,
                 "translation_profile": translation_profile,
@@ -289,6 +392,22 @@ class AgenticTranslationService:
         instead of a database dump.
         """
 
+        if dossier.get("request", {}).get("kind") == "phrase" and "readings" in dossier:
+            from .phrase_reading import markdown
+
+            return markdown(dossier)
+        if "windows" in dossier:
+            return "\n\n".join(self.render_markdown(w) for w in dossier["windows"])
+        if "compositions" in dossier:
+            from .blind_test import markdown
+
+            lines = ["# Passage reconstruction", ""]
+            for kind, value in dossier["readings"].items():
+                lines.extend([f"## {kind.capitalize()}", "", value, ""])
+            lines += [markdown(r) for r in dossier["compositions"].values()]
+            return "\n".join(lines)
+        if "segment_combinations" in dossier:
+            return comparative.render(dossier)
         request = _as_mapping(dossier.get("request"))
         summary = _as_mapping(dossier.get("translation_summary"))
         recommendation = _as_mapping(dossier.get("final_recommendation"))
@@ -303,6 +422,7 @@ class AgenticTranslationService:
         lines = [
             f"# Agentic Translation Dossier: {request.get('text', '')}",
             "",
+            *render_research(dossier),
             "## Final Definition",
             f"{summary.get('final_definition') or recommendation.get('translation') or 'unresolved'}",
             f"- Analysis source: `{recommendation.get('analysis_source', 'unknown')}`",
@@ -455,15 +575,39 @@ class AgenticTranslationService:
         the Markdown renderer without burying them under raw translator data.
         """
 
+        if "compositions" in dossier:
+            return {**dossier, "compositions": {
+                key: {k: v for k, v in report.items() if k not in ("attempts", "system", "prompt", "raw_response")}
+                for key, report in dossier["compositions"].items()
+            }}
+        if "research_trace_summary" in dossier:
+            return dict(dossier)
+        if "windows" in dossier:
+            return {**dossier, "windows": [self.compact_dossier(w) for w in dossier["windows"]]}
         return {
+            **{
+                k: dossier[k]
+                for k in (
+                    "readings",
+                    "alignments",
+                    "usage",
+                    "warnings",
+                    "coverage",
+                    "location",
+                    "theories",
+                    "evidence_index",
+                    "revisions",
+                    "segment_combinations", "comparative_evidence", "compositional_hypotheses",
+                    "reconstruction", "proposed_definition", "definition_basis", "unresolved_questions", "alternatives",
+                )
+                if k in dossier
+            },
             "request": dossier.get("request", {}),
             "translation_summary": dossier.get("translation_summary", {}),
             "final_recommendation": dossier.get("final_recommendation", {}),
             "source_comparison": dossier.get("source_comparison", {}),
             "uncertainty": dossier.get("uncertainty", {}),
-            "research_trace_summary": _summarize_research_trace(
-                _as_list(dossier.get("research_trace"))
-            ),
+            "research_trace_summary": _summarize_research_trace(_as_list(dossier.get("research_trace"))),
         }
 
     def _run_baselines(
@@ -473,6 +617,7 @@ class AgenticTranslationService:
         kind: str,
         sources: Sequence[str],
         top_k: int,
+        quick: bool,
         llm: bool,
         llm_context: str,
         allow_dictionary: bool,
@@ -510,14 +655,20 @@ class AgenticTranslationService:
                         translation_profile=translation_profile,
                         use_beam_search=True,
                         with_root_groups=True,
-                        required_segments=[
-                            constraint.word_local()
-                            for constraint in required_segments
-                        ],
+                        required_segments=[constraint.word_local() for constraint in required_segments],
                     )
                     continue
                 if self.phrase_service is None:
                     raise ValueError("Phrase translation is unavailable for this harness.")
+                if (
+                    quick
+                    and not required_segments
+                    and translation_profile == speculative_profile == "default"
+                    and hasattr(self.phrase_service, "_build_parse_candidates")
+                ):
+                    baselines[source] = quick_phrase(self, tokenize_words(text), source, top_k,
+                                                     allow_dictionary, allow_whole_word, speculative)
+                    continue
                 baselines[source] = self.phrase_service.translate_phrase(
                     text,
                     variants=[source],
@@ -563,7 +714,6 @@ class AgenticTranslationService:
         finally:
             candidate_finder.dictionary = original_dictionary
 
-
     def _gather_evidence_packets(
         self,
         text: str,
@@ -598,6 +748,12 @@ class AgenticTranslationService:
                     )
                 )
             morphs = self._morphs_for_followup(tokens, candidate_rows, exploration_budget)
+            warm = getattr(self.word_service.repository, "prewarm_translation_morphs", None)
+            if warm and len(morphs) > 1:
+                try:
+                    warm(set(morphs) - self._blind_targets, variants=[source])
+                except Exception as exc:
+                    self.lookup_warnings.append(f"{source} prewarm: {exc}")
             packets.extend(
                 self._repository_packets_for_morphs(
                     source,
@@ -652,6 +808,8 @@ class AgenticTranslationService:
             "evidence_class": "dictionary-backed",
             "canon_status": _canon_status(entry),
             "definitions": definitions,
+            "commentary": entry.get("commentary"),
+            "senses": entry.get("senses", []),
             "citations": citations if isinstance(citations, list) else [],
             "summary": "; ".join(definitions[:3]) if definitions else "dictionary entry",
         }
@@ -717,6 +875,8 @@ class AgenticTranslationService:
 
         packets: list[dict[str, object]] = []
         for morph in morphs:
+            if morph in self._blind_targets:
+                continue
             trace.append(
                 {
                     "phase": "evidence",
@@ -727,6 +887,18 @@ class AgenticTranslationService:
             )
             evidence = self._safe_fetch_word_evidence(repository, morph, source)
             if evidence is not None:
+                for field in ("morph_hypotheses", "fasttext_neighbors", "attested_definitions"):
+                    if not allow_dictionary and field == "attested_definitions":
+                        continue
+                    for item in getattr(evidence, field, [])[:4]:
+                        detail = _to_plain(item)
+                        packets.append(dict(analysis_source=source, packet_type=field,
+                                            label=morph, detail=detail, evidence_class="derived",
+                                            summary=detail.get("proposed_gloss") or detail.get("definition")
+                                            or detail.get("word") or field))
+                if morph in getattr(evidence, "rejected_morphs", set()):
+                    packets.append(dict(analysis_source=source, packet_type="rejected",
+                                        label=morph, summary="Rejected root"))
                 packets.extend(
                     self._residual_packets(
                         source,
@@ -774,7 +946,8 @@ class AgenticTranslationService:
 
         try:
             return repository.fetch_word_evidence(morph, variants=[source])
-        except Exception:
+        except Exception as exc:
+            self.lookup_warnings.append(f"{source} word_evidence: {type(exc).__name__}: {exc}")
             return None
 
     def _safe_fetch_clusters(
@@ -787,7 +960,8 @@ class AgenticTranslationService:
 
         try:
             return list(repository.fetch_clusters(morph, variants=[source]))
-        except Exception:
+        except Exception as exc:
+            self.lookup_warnings.append(f"{source} clusters: {type(exc).__name__}: {exc}")
             return []
 
     def _safe_fetch_fnp_profiles(
@@ -800,7 +974,8 @@ class AgenticTranslationService:
 
         try:
             return dict(repository.fetch_root_fnp_profiles(morphs, variants=[source]))
-        except Exception:
+        except Exception as exc:
+            self.lookup_warnings.append(f"{source} root_fnp_profiles: {type(exc).__name__}: {exc}")
             return {}
 
     def _residual_packets(
@@ -853,6 +1028,8 @@ class AgenticTranslationService:
                 "tier": raw_def.tier,
             }
             for raw_def in cluster.raw_definitions[:4]
+            if not any(comparative.spelling_key((raw_def.source_word or "").upper()) ==
+                       comparative.spelling_key(hidden) for hidden in self._blind_targets)
         ]
         return {
             "analysis_source": source,
@@ -940,7 +1117,7 @@ class AgenticTranslationService:
                 top = self._top_translation(baselines.get(source, {}))
                 if top.get("translation"):
                     rows = [top]
-            for index, candidate in enumerate(rows[:3], start=1):
+            for index, candidate in enumerate(rows, start=1):
                 translation = self._candidate_translation(candidate)
                 hypotheses.append(
                     {
@@ -1484,6 +1661,12 @@ class AgenticTranslationService:
         if candidates:
             return [_as_mapping(candidate) for candidate in candidates]
 
+        parses = _as_list(baseline.get("parse_candidates"))
+        if parses:
+            return [
+                self._phrase_candidate_row(baseline if i == 0 else {}, _as_mapping(parse))
+                for i, parse in enumerate(parses)
+            ]
         chosen_parse = _as_mapping(baseline.get("chosen_parse"))
         if chosen_parse:
             return [self._phrase_candidate_row(baseline, chosen_parse)]
@@ -1518,6 +1701,7 @@ class AgenticTranslationService:
                 token = str(choice.get("token") or "").strip().upper()
                 if token:
                     choice_morphs = [token]
+            details = {m.get("morph"): m for m in choice.get("morph_sources", []) if isinstance(m, Mapping)}
             for morph in choice_morphs:
                 if morph not in morphs:
                     morphs.append(morph)
@@ -1525,12 +1709,14 @@ class AgenticTranslationService:
                     {
                         "morph": morph,
                         "definition": _first_string(
+                            details.get(morph, {}).get("definition"),
                             choice.get("translation_gloss"),
                             choice.get("bundle_surface_gloss"),
                             choice.get("definition"),
                             choice.get("raw_definition"),
                         ),
                         "surface_gloss": _first_string(
+                            details.get(morph, {}).get("definition"),
                             choice.get("translation_gloss"),
                             choice.get("bundle_surface_gloss"),
                         ),
@@ -1559,6 +1745,8 @@ class AgenticTranslationService:
         return {
             "rank": chosen_parse.get("rank", 1),
             "analysis_type": "phrase_parse",
+            "token_choices": token_choices,
+            "grammar_score": chosen_parse.get("grammar_score"),
             "morphs": morphs,
             "meanings": meanings,
             "confidence": confidence,

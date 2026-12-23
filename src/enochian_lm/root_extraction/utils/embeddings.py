@@ -8,6 +8,7 @@ across modules.
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -35,6 +36,7 @@ __all__ = [
 
 
 LOGGER = logging.getLogger(__name__)
+SKIP_OPTIONAL_SENTENCE_MODEL = ContextVar("skip_optional_sentence_model", default=False)
 
 
 # --- FastText wrapper + caching -------------------------------------------------
@@ -157,6 +159,8 @@ def get_sentence_transformer_if_available(
     heuristics instead of paying the same offline penalty over and over.
     """
 
+    if SKIP_OPTIONAL_SENTENCE_MODEL.get():
+        return None
     cache_key = (model_name, local_files_only)
     with _SENTENCE_LOCK:
         if cache_key in _SENTENCE_MODEL_FAILURES:

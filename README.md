@@ -1021,41 +1021,184 @@ poetry run enlm agentic-translate "OL DORPHAL MADRIAX" --analysis-source solo \
   --require-segment 0:L 2:AX@5
 ```
 
-The agentic layer is read-only with respect to insights and translation memory.
-It runs the existing evidence tools, preserves solo/debate provenance, explores
-a bounded number of “otherwise” readings, and returns a recommendation plus an
-inspectable dossier. Optional LLM use affects baseline synthesis/rendering; it
-does not grant the dossier permission to mutate source data.
+For a single word without required segments, the agent looks for independently
+glossed pieces, longer forms and substitutions. It compares alternative cuts
+and keeps a long initial or final word in consideration even if shorter pieces
+score higher. If related forms differ in two independently testable ways,
+the report shows which changes support the proposed meaning and which cuts
+remain ambiguous. An English modifier found with only one ending does not
+automatically carry over to a shared stem.
 
-Options:
+With other usable comparison evidence, the first model request omits the
+exact source entry and doubled-letter equivalents. With a second call available,
+the agent checks the proposal against competing divisions and any recorded
+meaning. A failed review leaves a valid draft intact. Full JSON retains the
+first proposal under `comparative_evidence.first_proposal`. Markdown shows
+it when the reading or division changes. Recorded meanings take precedence
+over model interpretations. They do not establish the derivation.
+Words longer than 32 letters and cases without comparison evidence use the
+existing cluster analysis.
 
-- positional `text`: word or phrase.
-- `--require-segment`: for words, use `SEGMENT[@OFFSET]`; for phrases, use
-  zero-based `TOKEN:SEGMENT[@OFFSET]`. Every listed span is mandatory.
-- `--kind {auto,word,phrase}`: default `auto`, inferred from token count.
-- `--analysis-source {solo,debate,both}`: default `both`.
-- `--top-k`: baseline candidates carried into the dossier; default `3`.
-- `--exploration-budget`: maximum alternate-reading probes; default `4`.
-- `--no-dictionary`: suppress dictionary anchors and dictionary evidence
-  packets.
-- `--allow-whole-word`: enabled by default.
-- `--no-whole-word` / `--no-whole-words`: suppress whole-word baselines.
-- `--llm` / `--no-llm`: enable or disable existing LLM synthesis; disabled by
-  default.
-- `--llm-mode {local,remote}`: default `remote`.
-- `--llm-context`: historical context override.
-- `--speculative` / `--no-speculative`: enabled by default.
-- `--speculative-profile`: default `default`.
-- `--translation-profile`: default `default`.
-- `--format {text,markdown,json}`: default `text`; the two text forms render a
-  Markdown-oriented dossier.
-- `--detail {summary,full}`: JSON detail level; default `summary`.
-- `--output`: file destination.
-- `--pretty`: indent JSON.
+For a word with required segments, the dossier compares every contiguous
+combination and keeps the supplied boundaries even when the complete word
+has a dictionary entry.
 
-The command exits `0` when a final translation recommendation is present, `1`
-when the dossier cannot recommend a reading, and `2` for invalid input or
-missing databases.
+```bash
+poetry run enlm agentic-translate MADRIAX --kind word --analysis-source solo \
+  --require-segment M@0 AD@1 RI@3 AX@5 --research-depth quick
+```
+
+To fix only the ending, use the following command. The model can choose
+any contiguous division of MADRI, including leaving it intact. When there
+is no validated model proposal the report keeps the stem intact.
+
+```bash
+poetry run enlm agentic-translate MADRIAX --analysis-source solo \
+  --llm --llm-mode local --no-dictionary --format markdown --detail full \
+  --speculative --require-segment AX@5
+```
+
+To fix a prefix of at least three letters and leave the rest open, supply
+only its initial span. The dossier compares words sharing that prefix,
+tests longer shared spellings, and labels proposed meanings obtained by
+subtracting the common English term. See the [NAZ comparison](reports/naz/README.md).
+
+```bash
+poetry run enlm agentic-translate NAZPSAD --analysis-source solo \
+  --llm --llm-mode local --no-dictionary --format markdown --detail full \
+  --speculative --require-segment NAZ@0
+```
+
+For single words, `--no-dictionary` still permits original source glosses
+in the selected insights databases. These can include the target word.
+Add `--no-whole-word` to suppress direct word anchors, including short words.
+The bilingual Keys can still suggest a contextual reading for a constrained
+word. Both modes are source-assisted.
+
+Use `--blind-test` for masked compositional reconstruction of a word or passage.
+The predictor compares competing divisions, independent short components,
+nested groups, related forms and untranslated sentence contexts. It masks
+spellings and withholds whole-word answers. Omit `--llm` for a preview.
+Quick depth allows one call per word analysis and one per passage window.
+Standard and deep allow a second review call for each.
+Use `--compose-unknown` to try the same method on gaps in ordinary text or prose
+leaves. This remains opt-in pending evaluation.
+
+```bash
+poetry run enlm agentic-translate WORD --blind-test --analysis-source solo \
+  --no-dictionary --llm --llm-mode local --format markdown --detail full
+
+poetry run enlm agentic-translate "NONCI DSONF BABAGE OD CHIS" --kind phrase \
+  --blind-test --analysis-source solo --no-dictionary --llm --llm-mode local \
+  --speculative --format markdown --detail full --output key-blind.md
+```
+
+For a Key, keep the full quoted input and add `--blind-test` to the existing
+phrase command. Give the output a fresh filename for side-by-side comparison.
+The set of withheld words covers the entire input before the ranker is fitted,
+including short words, doubled spellings and configured aliases. Even if a
+word is also a component of another target, its standalone definition stays
+hidden. Other Key words can supply evidence. The prose step receives anonymous
+word IDs, punctuation and tentative readings. A complete report has zero
+grounded words by design. The alignment shows which words received a proposal.
+Full Markdown and JSON retain the masked requests for inspection.
+
+Repeated words with the same segment constraints share an analysis across all
+windows. `--max-llm-calls` caps the whole invocation, including prose. A small
+cap can leave words unresolved or windows without prose. A blind run can also
+take `--leaf` and optionally `--block`. It runs without saved research sessions.
+The model may still recognize a pattern from pretraining. Withholding source
+answers cannot establish accuracy on its own.
+
+See the [experiment guide](reports/composition/README.md) for the 40-word
+benchmark, independent review workflow and evidence limits. The
+[earlier leakage audit](reports/leakage-audit/README.md) documents the
+previous spelling-only method.
+
+A small logistic regression prioritizes related words for comparison.
+Run `poetry run python -m translation.component_ranker --report /tmp/ranking.json`
+to evaluate on held-out canonical words. Add `--train` to replace the saved
+structural coefficients. See [benchmark and example analyses](reports/comparative-translations/no-dictionary/README.md).
+
+The table separates recorded glosses, proposed readings, and underlying
+database donors. With speculative research enabled, one comparison action
+checks longer forms, substitutions, and other words with the same ending.
+An exact word gloss can be well established while its derivation remains
+uncertain. Summary and full JSON include `segment_combinations`,
+`comparative_evidence`, `compositional_hypotheses`, `proposed_definition`,
+`reconstruction`, and `unresolved_questions`. See the
+[six-word comparison](reports/comparative-translations/README.md).
+
+The agent compares alternative parses using evidence from the selected insights
+databases, enriched dictionary senses and a concordance of the Keys and prose
+leaves. It keeps the original spelling and offsets alongside accent-folded
+lookup forms. Hyphenated forms occupy one token. Segment offsets refer to the
+normalized token. Source databases and ordinary translation memory remain
+read-only.
+
+Start with one block offline. To investigate one word with LM Studio, explicitly
+select the local backend. Both CLI entry points accept the same options.
+
+```bash
+poetry run enlm agentic-translate --leaf 1a --block 1 --research-depth quick
+poetry run enochian-interpret agentic-translate SES --llm --llm-mode local --max-llm-calls 1
+poetry run enlm agentic-translate --leaf 1b --session prose --research-depth quick --output leaf1b.md
+poetry run enlm agentic-translate --leaf 1b --session prose --research-depth quick --resume --output leaf1b.md
+```
+
+- Pass text or choose `--leaf 1a` or `--leaf 1b`. With a leaf, `--block` selects
+  a one-based block. Prose comes from the ingested SQLite corpus when available,
+  with checked-in JSON as fallback. Grids have no assumed reading order.
+- For connected English, use `--kind phrase --llm --llm-mode local`. The
+  agent translates complete sentences together. Standard and deep research
+  check the draft for omitted clauses, inconsistent speakers and awkward
+  wording. If the draft is incomplete, the second pass requests only the
+  missing sentences. Quick mode uses one pass. Each window sees nearby
+  source words and the preceding English reading.
+- Phrase Markdown leads with one continuous reading and keeps uncertainty
+  in the word alignment table. JSON `--reading both` includes both a grounded
+  alignment and an interpretive reading. Use `--reading grounded` for recorded
+  evidence alone. Without generation or after a failed request, the report
+  labels word-level output and retains unresolved source forms.
+- `--research-depth quick` permits one call and four probes per window.
+  Standard and deep permit up to 4 calls and 12 probes or 8 calls and 30
+  probes, respectively. Long passages batch default-profile baseline lookups.
+  `--exploration-budget` overrides the per-window probe count.
+- `--llm` opts into generation. The `--llm-mode` default is **remote**.
+  Use `--llm-mode local` for LM Studio. `--llm-context` supplies historical
+  context. `--max-llm-calls` caps the entire invocation, with first drafts
+  prioritized over revisions when the budget is small.
+- Phrase prose requests have no elapsed deadline or default read timeout.
+  Set `PHRASE_RENDER_READ_TIMEOUT_SECONDS` to bound network inactivity
+  explicitly. Connections remain bounded. Other research requests retain
+  the 75-second network timeout and 90-second elapsed limit. Repetition
+  safeguards and a 1,200-token output limit apply per request. Check
+  `warnings` and `usage` for fallback details. A failed window does not
+  cancel subsequent windows.
+- `--session NAME` stores observations and checkpoints separately under
+  `runs/agentic/NAME.sqlite3`. Use `--resume` with the same input and settings.
+  A run without a session keeps research in memory. Windows normally cover
+  32 words, extending to 48 to finish a sentence. The complete passage
+  is checked for missing or duplicated source positions before rendering.
+- Text accepts `--kind auto|word|phrase` and `--require-segment SEGMENT[@OFFSET]`
+  (prefix with a zero-based `TOKEN:` for phrases). `--analysis-source` selects
+  `solo`, `debate` or `both`. `--top-k` defaults to three.
+- `--no-dictionary` suppresses dictionary lookups. `--no-whole-word` also
+  masks dictionary entries and long exact database anchors. Historical derived
+  data may still contain indirect clues. `--no-speculative` disables model
+  conjectures and speculative expansion. Existing translation and speculative
+  profile flags are supported.
+- `--format text|markdown|json`, `--detail summary|full`, `--pretty` and
+  `--output` control presentation. Full JSON includes source baselines, scored
+  hypotheses, evidence packets and the research trace. Summary retains the
+  evidence index, coverage, token decisions, theories and warnings.
+
+Generate 100 word cases, 30 Keys passages, 20 prose blocks and four controls
+with `poetry run python -m translation.agentic_benchmark`. Add
+`--run --group word --limit 1` for an offline smoke test. This reports lexical
+overlap and evidence accounting. It cannot establish semantic accuracy or rule
+out leakage from derived databases. Compare readings blind before making
+quality claims.
 
 Required roots are checked before decomposition or LLM setup. Each root must
 have accepted cluster, residual, or morph-hypothesis evidence in every selected

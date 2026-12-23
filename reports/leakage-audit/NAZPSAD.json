@@ -1,0 +1,66 @@
+{
+  "target": "NAZPSAD",
+  "sources": [
+    "solo"
+  ],
+  "donors": {
+    "E1": {
+      "word": "NAZARTH",
+      "gloss": "pillars of gladness",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E2": {
+      "word": "NAZAVABH",
+      "gloss": "hyacinth pillars",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E3": {
+      "word": "PIRIPSAX",
+      "gloss": "heavens",
+      "sources": [
+        "solo"
+      ]
+    }
+  },
+  "system": "Infer a possible English meaning of the entire target sequence from the examples.\nNumbers represent letters consistently across sequences. Fixed spans, if present, are\nzero-based [start, end) intervals. They suggest boundaries, not meanings.\nUse only the examples. Compare matches and exceptions. Repeated letters alone need\nnot have the same meaning. If only a part is supported, say so in the evidence note.\nReturn only JSON with \"prediction\" (a short English gloss or null if insufficient),\n\"support\" (an array of example IDs), and \"note\" (a brief observation about the evidence).\nDo not provide a chain of thought.",
+  "prompt": "{\"target\":[1,2,3,4,5,2,6],\"fixed_spans\":[[0,3]],\"examples\":{\"E1\":{\"form\":[1,2,3,2,7,8,9],\"gloss\":\"pillars of gladness\"},\"E2\":{\"form\":[1,2,3,2,10,2,11,9],\"gloss\":\"hyacinth pillars\"},\"E3\":{\"form\":[4,12,7,12,4,5,2,13],\"gloss\":\"heavens\"}}}",
+  "usage": {
+    "model": "qwen/qwen4-35b-a3b",
+    "prompt_tokens": 282,
+    "completion_tokens": 110
+  },
+  "prediction": "gladness of joy",
+  "raw_response": "{\n  \"prediction\": \"gladness of joy\",\n  \"support\": [\"E1\", \"E2\", \"E3\"],\n  \"note\": \"Fixed span [0,3] = [1,2,3] is confirmed as 'gladness' from E1. Position 4 = 'of' (E1). Position 5 = 'joy' (E3). Positions 2 and 6 are unattested individually; the gloss is tentative for the final two tokens.\"\n}",
+  "status": "conjecture",
+  "checks": {
+    "matches": {
+      "E1": {
+        "identical": false,
+        "longest_match": "NAZ",
+        "target_start": 0,
+        "example_start": 0,
+        "shared_prefix": "NAZ"
+      },
+      "E2": {
+        "identical": false,
+        "longest_match": "NAZ",
+        "target_start": 0,
+        "example_start": 0,
+        "shared_prefix": "NAZ"
+      },
+      "E3": {
+        "identical": false,
+        "longest_match": "PSA",
+        "target_start": 3,
+        "example_start": 4,
+        "shared_prefix": ""
+      }
+    },
+    "common_prefix_of_cited_forms": "",
+    "same_gloss_as": []
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "target": "NAZAVABH",
+  "sources": [
+    "solo"
+  ],
+  "donors": {
+    "E1": {
+      "word": "NAZARTH",
+      "gloss": "pillars of gladness",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E2": {
+      "word": "AVAVOX",
+      "gloss": "his pomp",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E3": {
+      "word": "IZAZAZ",
+      "gloss": "to frame",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E4": {
+      "word": "NAZPSAD",
+      "gloss": "sword",
+      "sources": [
+        "solo"
+      ]
+    },
+    "E5": {
+      "word": "VABZIR",
+      "gloss": "the Eagle",
+      "sources": [
+        "solo"
+      ]
+    }
+  },
+  "system": "Infer a possible English meaning of the entire target sequence from the examples.\nNumbers represent letters consistently across sequences. Fixed spans, if present, are\nzero-based [start, end) intervals. They suggest boundaries, not meanings.\nUse only the examples. Compare matches and exceptions. Repeated letters alone need\nnot have the same meaning. If only a part is supported, say so in the evidence note.\nReturn only JSON with \"prediction\" (a short English gloss or null if insufficient),\n\"support\" (an array of example IDs), and \"note\" (a brief observation about the evidence).\nDo not provide a chain of thought.",
+  "prompt": "{\"target\":[1,2,3,2,4,2,5,6],\"fixed_spans\":[[0,3]],\"examples\":{\"E1\":{\"form\":[1,2,3,2,7,8,6],\"gloss\":\"pillars of gladness\"},\"E2\":{\"form\":[2,4,2,4,9,10],\"gloss\":\"his pomp\"},\"E3\":{\"form\":[11,3,2,3,2,3],\"gloss\":\"to frame\"},\"E4\":{\"form\":[1,2,3,12,13,2,14],\"gloss\":\"sword\"},\"E5\":{\"form\":[4,2,5,3,11,7],\"gloss\":\"the Eagle\"}}}",
+  "usage": {
+    "model": "qwen/qwen4-35b-a3b",
+    "prompt_tokens": 321,
+    "completion_tokens": 168
+  },
+  "prediction": "pillar of the sword",
+  "raw_response": "{\"prediction\":\"pillar of the sword\",\"support\":[\"E1\",\"E4\"],\"note\":\"From E1: [1,2,3]\u2192'pillars', [2]\u2192'of', [6]\u2192genitive ending. From E4: [1,2,3]\u2192'sword', [2]\u2192'of'. The target [1,2,3,2,4,2,5,6] shares [1,2,3,2] with E1 and E4, suggesting 'pillar of sword' or 'pillar of the sword'. [4,2,5] appears in E5 as part of 'the Eagle', possibly 'eagle'. [6] is a genitive suffix. Only the first four tokens are well-supported; the remainder is speculative.\"}",
+  "status": "conjecture",
+  "checks": {
+    "matches": {
+      "E1": {
+        "identical": false,
+        "longest_match": "NAZA",
+        "target_start": 0,
+        "example_start": 0,
+        "shared_prefix": "NAZA"
+      },
+      "E2": {
+        "identical": false,
+        "longest_match": "AVA",
+        "target_start": 3,
+        "example_start": 0,
+        "shared_prefix": ""
+      },
+      "E3": {
+        "identical": false,
+        "longest_match": "AZA",
+        "target_start": 1,
+        "example_start": 2,
+        "shared_prefix": ""
+      },
+      "E4": {
+        "identical": false,
+        "longest_match": "NAZ",
+        "target_start": 0,
+        "example_start": 0,
+        "shared_prefix": "NAZ"
+      },
+      "E5": {
+        "identical": false,
+        "longest_match": "VAB",
+        "target_start": 4,
+        "example_start": 0,
+        "shared_prefix": ""
+      }
+    },
+    "common_prefix_of_cited_forms": "NAZ",
+    "same_gloss_as": []
+  }
+}
